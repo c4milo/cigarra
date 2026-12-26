@@ -1,0 +1,45 @@
+name: Bug
+description: Cigarra does something that its README or a specification says it must not do.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report a vulnerability here. SECURITY.md says where to send it. Do not paste a private key or a
+        storage key.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit of Cigarra, and the output of `zig version`.
+      placeholder: 9df8da7, zig 0.16.0
+    validations:
+      required: true
+  - type: input
+    id: authority
+    attributes:
+      label: Certificate authority
+      description: The directory URL that your program uses.
+      placeholder: https://acme-staging-v02.api.letsencrypt.org/directory
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: The steps that `next` gave, what your program answered, and what `report` says.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: Name the specification and the section that states the rule, when there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: A test or a small program. A run against Pebble is best, because it uses no limit.
+      render: zig

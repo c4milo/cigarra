@@ -1,0 +1,25 @@
+name: Feature
+description: Ask for something that Cigarra does not do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        First read the section "Status" of the README. It lists what is planned.
+  - type: textarea
+    id: need
+    attributes:
+      label: What your program needs
+      description: What the program does, and what it cannot do now.
+    validations:
+      required: true
+  - type: textarea
+    id: specification
+    attributes:
+      label: Specification
+      description: The RFC and the section, or the page of the certificate authority, that defines it.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do now
+      description: How your program works around the gap today.

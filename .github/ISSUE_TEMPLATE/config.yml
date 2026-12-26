@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/c4milo/cigarra/security/advisories/new
+    about: Report it in private, as SECURITY.md describes. Do not open a public issue.
+  - name: Ask about a refusal of Let's Encrypt
+    url: https://community.letsencrypt.org
+    about: The community of Let's Encrypt answers questions about its limits, its errors and its certificates.
