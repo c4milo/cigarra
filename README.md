@@ -439,6 +439,8 @@ says what to do. After a crash, give the saved account, order and key to `init`,
   Cloudflare's documentation, so it cannot show that Cloudflare works that way.
 - `zig build http-challenge-check` proves names to Pebble with files in MinIO, through a web server that redirects to
   them.
+- A [model of a takeover](spec/tla/takeover/README.md) in TLA+ tries every order of the steps of two copies, with crashes
+  and lost answers, up to a bound.
 - [docs/conformance.md](docs/conformance.md) lists the rules of the ACME standards that Cigarra follows, and what checks each one.
 
 No test asks Let's Encrypt for anything.
