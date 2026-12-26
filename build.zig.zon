@@ -1,0 +1,20 @@
+.{
+    .name = .cigarra,
+    .version = "0.1.0",
+    .fingerprint = 0xd0881a2b4aaaaa59,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        // Cryptography, X.509, JSON and base64url.
+        .stdx = .{
+            .url = "git+https://github.com/c4milo/stdx#656486d181921231099f928fa3fc5ff1365faab9",
+            .hash = "stdx-0.14.0-BD60tuhucgBzJmelVTFOHks85IYHhFDlTkp-ES5HQAPp",
+        },
+        // The linters, for cigarra's own build alone.
+        .pepegrillo = .{
+            .url = "git+https://github.com/c4milo/pepegrillo#5fe70ed0e8277124f4036a6e73d54b0a95d762b0",
+            .hash = "pepegrillo-0.0.0-axiFUEFqDgBkJJc0ScqKwmW_QoS4Y_mnOG3TGszrjpoB",
+            .lazy = true,
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "build", "src", "LICENSE" },
+}

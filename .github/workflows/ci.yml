@@ -1,0 +1,38 @@
+# The checks of each change: the format, the lint and every test. The tests are whole issuances against a
+# simulated authority, so no job talks to Let's Encrypt.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A new commit on a pull request stops the runs of its older commits.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-26.04, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit check reads every commit of the change.
+          fetch-depth: 0
+      - name: Install Zig
+        run: tools/install_zig.sh "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: Check the commit messages
+        if: github.event_name == 'pull_request'
+        run: zig build lint-commits
+      - name: Test
+        run: zig build test

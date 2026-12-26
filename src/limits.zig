@@ -1,0 +1,113 @@
+//! Every bound of the library. Each buffer and each loop has one here.
+const time = @import("time.zig");
+
+/// The longest URL that an authority may give, in bytes. Let's Encrypt's have fewer than 100.
+pub const url_bytes_max = 512;
+/// The longest nonce, in bytes. RFC 8555 §6.5.1 gives no bound. Let's Encrypt's have fewer than 50.
+pub const nonce_bytes_max = 128;
+/// The longest token of a challenge, in bytes.
+pub const token_bytes_max = 128;
+/// The longest host name, in bytes (RFC 1035 §2.3.4).
+pub const name_bytes_max = 253;
+/// The longest label of a host name, in bytes (RFC 1035 §2.3.4).
+pub const label_bytes_max = 63;
+/// The longest name of a certificate profile, in bytes.
+pub const profile_bytes_max = 64;
+/// The longest identifier of a certificate, as RFC 9773 §4.1 writes one: an authority key identifier and a
+/// serial number of 20 bytes each take 27 letters each.
+pub const certificate_id_bytes_max = 128;
+/// What the library keeps of the type and of the text of an error. The rest is cut.
+pub const problem_type_bytes_max = 64;
+pub const problem_detail_bytes_max = 512;
+
+/// The payload of one request, before base64url. The largest one holds a certificate request.
+pub const payload_bytes_max = 2048;
+/// The protected header of one request, before base64url: a nonce and two URLs.
+pub const protected_bytes_max = 2048;
+/// The body of one request.
+pub const request_bytes_max = 8192;
+/// The longest answer that a program gives to the library, in bytes.
+pub const response_bytes_max = 65536;
+/// The PEM file of a certificate and its intermediates. Let's Encrypt's have fewer than 8 KiB.
+pub const chain_bytes_max = 16384;
+/// The certificates of one chain.
+pub const chain_certificates_max = 8;
+/// The names that one certificate may hold, for the search for ours. Let's Encrypt puts at most 100.
+pub const certificate_names_max = 100;
+/// The extensions of one certificate, for the search for one.
+pub const certificate_extensions_max = 64;
+
+/// How deep the JSON of an answer may go, and how long the path of a member may be.
+pub const json_depth_max = 16;
+pub const json_path_bytes_max = 64;
+
+/// How often a request is sent again with a new nonce, after the authority refused the last one.
+pub const nonce_tries_max = 3;
+/// How often an answer may be lost before the issuance stops.
+pub const lost_answers_max = 3;
+/// How often the library asks for the state of an authorization or of an order.
+pub const polls_max = 30;
+
+/// The wait before the library asks again. Each one is twice the last, up to the second value.
+pub const poll_wait_ms_min = 1_000;
+pub const poll_wait_ms_max = 16_000;
+/// The longest `Retry-After` that an issuance waits for. After a longer one it stops, and the program starts it
+/// again later from the saved order.
+pub const poll_retry_after_ms_max = 5 * time.minute_ms;
+/// The time between two requests to the authority. Let's Encrypt takes 20 requests a second on its
+/// slowest shared endpoint, so 10 a second is always allowed.
+pub const request_gap_ms = 100;
+
+/// How long a program may keep the directory.
+pub const directory_age_ms_max = time.day_ms;
+/// How long a program waits before it asks for the renewal window again.
+pub const renewal_check_ms_min = 12 * time.hour_ms;
+pub const renewal_check_ms_max = time.day_ms;
+/// When the authority gives no window, renew once this part of the lifetime is left: a third.
+pub const renewal_lifetime_divisor = 3;
+
+/// The longest object that the library writes to the storage, in bytes: a chain as JSON, and its key. A line end or
+/// a quote of the chain takes two bytes in JSON, and no other byte that a chain may hold takes more.
+pub const object_bytes_max = 2 * chain_bytes_max + 1024;
+/// The largest number of an object: 2^53, which each reader of JSON can hold, and which no sum here overflows.
+pub const record_number_max = 1 << 53;
+/// The longest path of an object: the authority, the name of the certificate and the number of one.
+pub const object_path_bytes_max = 600;
+/// The longest version that a storage gives an object. S3's `ETag` has 34 bytes.
+pub const object_version_bytes_max = 128;
+/// The longest name of the service that owns a certificate.
+pub const owner_bytes_max = 64;
+/// How often a read or a write of the storage is tried before the library rests.
+pub const storage_tries_max = 3;
+
+/// The orders of one certificate in `orders_period_ms`. Let's Encrypt takes 300 from one account in 3 hours, so
+/// one account can serve 75 certificates that all fail at once.
+pub const orders_max = 4;
+pub const orders_period_ms = 3 * time.hour_ms;
+/// The certificates of one name in `certificates_period_ms`. Let's Encrypt gives 5 in 7 days.
+pub const certificates_max = 3;
+pub const certificates_period_ms = 7 * time.day_ms;
+/// The waits after the first failures in a row. Each later one waits for the last value, a day. Let's Encrypt
+/// takes 5 failed validations in an hour, and forgives one failure in a row each day.
+pub const failure_waits_ms = [_]i64{ time.minute_ms, 10 * time.minute_ms, 100 * time.minute_ms, time.day_ms };
+/// The longest wait that the library takes from the authority after a refusal. Let's Encrypt's longest limit has a
+/// period of 7 days.
+pub const retry_wait_ms_max = 7 * time.day_ms;
+/// How far the clock of one copy may be before the one of another. A ledger with a later time than this means that
+/// a clock is wrong, and then nobody can count what happened in a period.
+pub const clock_difference_ms_max = time.hour_ms;
+/// The longest rest. A clock that was wrong and is right again then stops nobody for longer.
+pub const rest_ms_max = time.day_ms;
+/// How long an order that does not end is continued. Then a new one takes its place.
+pub const order_age_ms_max = 2 * time.day_ms;
+/// How long a copy of the program may work before another one takes over. It saves time and no more: the
+/// conditions of the writes keep two copies apart.
+pub const claim_ms = 10 * time.minute_ms;
+/// The rest after the storage or the authority's directory failed, and after a trouble that a person must end.
+pub const trouble_wait_ms = time.minute_ms;
+pub const person_wait_ms = time.hour_ms;
+/// The alarm comes when less than this part of the lifetime is left: 12 days of 45, 3 days after the renewal.
+pub const alarm_lifetime_numerator = 4;
+pub const alarm_lifetime_divisor = 15;
+/// With no certificate yet, the alarm comes after this many failures in a row.
+pub const alarm_failures = 3;
