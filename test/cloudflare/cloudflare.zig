@@ -52,7 +52,7 @@ fn open(world: *World, zone: *const Zone) !void {
         .trusted = world.trusted,
         .user_agent = "cigarra-test/1",
         .unix_seconds = world.unix_seconds(),
-        .now_ns = world.loop.now_ns(),
+        .attached = world.reactor.attached(),
     });
 }
 

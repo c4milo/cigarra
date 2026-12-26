@@ -1,9 +1,8 @@
 //! Reads and writes the objects of a renewer or of a reader in a storage that speaks Amazon S3's API, one at a
 //! time, over HTTPS. Cloudflare R2 and MinIO speak it too.
 //!
-//! It opens no socket. Its `http` is a hosted client of colibri, which the program runs on its own loop beside
-//! its other ones. For each `read` and `write` of the library, the program calls the one of the same name here,
-//! and then `take_answer` after each turn of the loop until there is one.
+//! It works on the program's own reactor. For each `read` and `write` of the library, the program calls the one of
+//! the same name here, and then `take_answer` when its task `answers` runs.
 const std = @import("std");
 const colibri = @import("colibri");
 const https_exchange = @import("../https_exchange.zig");
@@ -38,12 +37,10 @@ pub const Found = struct { body: []const u8, version: []const u8 };
 /// It has about 400 KiB, too large for a stack, and stays in place while it lives. One is enough for all the
 /// renewers and readers of a bucket that take turns.
 pub const Client = struct {
-    /// The program's loop runs it: `turn`, `complete`, `shutdown` and `stopped`.
+    /// The program calls its `shutdown` and `stopped` before `deinit`.
     http: Http,
     bucket: bucket_module.Bucket,
     kind: enum { read, write },
-
-    pub const HttpClient = Http;
 
     pub fn init(client: *Client, options: *const Options) InitError!void {
         // A storage that compresses an object gives it a weak version, which no condition can name
@@ -53,7 +50,7 @@ pub const Client = struct {
 
     /// Ends the client. The program calls it after `http.stopped()`.
     pub fn deinit(client: *Client) void {
-        client.http.deinit();
+        client.bucket.exchange.deinit();
         client.* = undefined;
     }
 
@@ -63,42 +60,35 @@ pub const Client = struct {
     }
 
     /// Reads an object. `now` is the wall clock, which the signature holds. S3 refuses one that is wrong by more
-    /// than 15 minutes. The program turns `http` next.
-    pub fn read(client: *Client, path: []const u8, now: Time, now_ns: u64) void {
+    /// than 15 minutes.
+    pub fn read(client: *Client, path: []const u8, now: Time) void {
         client.kind = .read;
-        client.bucket.get(path, now, now_ns);
+        client.bucket.get(path, now);
     }
 
     /// Writes an object, if its condition holds. The body and the version stay in place until `take_answer`
     /// gives an answer, as those of a renewer do.
-    pub fn write(client: *Client, wanted: *const storage_object.Write, now: Time, now_ns: u64) void {
+    pub fn write(client: *Client, wanted: *const storage_object.Write, now: Time) void {
         client.kind = .write;
         const condition: s3.Condition = switch (wanted.condition) {
             .is_new => .absent,
             .has_version => |version| .{ .matches = version },
         };
-        client.bucket.put(wanted.path, wanted.body, condition, now, now_ns);
+        client.bucket.put(wanted.path, wanted.body, condition, now);
     }
 
-    /// What came of the request, once it ended. The program calls it after each turn of its loop, and at
-    /// `wake_time` too.
-    pub fn take_answer(client: *Client, now_ns: u64) ?Answer {
-        const ended = client.bucket.take(now_ns) orelse return null;
+    /// What came of the request, once it ended. The program calls it when its task `answers` runs.
+    pub fn take_answer(client: *Client) ?Answer {
+        const ended = client.bucket.take() orelse return null;
         return switch (client.kind) {
             .read => answer_to_read(ended.reply),
             .write => answer_to_write(ended.reply),
         };
     }
 
-    /// When the program calls `take_answer` at the latest: at once for an answer that is there. Null when no
-    /// request runs.
-    pub fn wake_time(client: *const Client) ?u64 {
-        return client.bucket.exchange.wake_time();
-    }
-
     /// Forgets the request, for a program that ends its renewer or its reader.
-    pub fn cancel(client: *Client, now_ns: u64) void {
-        client.bucket.exchange.cancel(now_ns);
+    pub fn cancel(client: *Client) void {
+        client.bucket.exchange.cancel();
     }
 };
 

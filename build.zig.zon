@@ -6,24 +6,23 @@
     .dependencies = .{
         // Cryptography, X.509, JSON and base64url.
         .stdx = .{
-            .url = "git+https://github.com/c4milo/stdx#4af769c02c59ddad99a5db3c1ffbe7bfe0456a87",
-            .hash = "stdx-0.14.0-BD60ts0DcwCHn4nSshWlxvFMLtTJNID6D0MsHOGEhJ9a",
+            .url = "git+https://github.com/c4milo/stdx#6548333953d50f5d0b598998b6e141eba637ccc0",
+            .hash = "stdx-0.14.0-BD60ts9GcwDSpEgnyztzK0XPmAYFMt3ueYLl0vPpL1ab",
         },
         // HTTPS to the authority.
         .colibri = .{
-            .url = "git+https://github.com/c4milo/colibri#d7dd66f39ee9721976df32ae56e7c05cf673b4c6",
-            .hash = "colibri-0.30.0-Wo-Avi3m4ARS-WCxsLXnnV8up2WWs_U16_Y0iBZZWPi6",
+            .url = "git+https://github.com/c4milo/colibri#ceb00d92a96ebd82db7ae67bc2edfecd5dfdd377",
+            .hash = "colibri-0.30.0-Wo-AvkLm4ARKJVnpS7aBjPDeXF-6sHofXlDHNya_eA-p",
         },
         // The questions to the DNS about a proof. Its `src/` needs no other package.
         .cocuyo = .{
-            .url = "git+https://github.com/c4milo/cocuyo#7179a37eb6b9887c5d183151fbefddf6f283e897",
-            .hash = "cocuyo-0.10.0-WcaY4XowMgDjf6qCgtjwsfFrdXm-VQk6Ney6WIjlz0Nm",
+            .url = "git+https://github.com/c4milo/cocuyo#375e2aae062c1527a62e98f6dafaafc6ac3308bd",
+            .hash = "cocuyo-0.10.0-WcaY4ZGXMgCGGJjUWZHDfFKTsHK3SbnGku2C34EP_pGN",
         },
-        // The event loop, for the check against Pebble alone. It is the one that colibri names.
+        // The event loop of the HTTPS clients. It is the one that colibri names.
         .rotor = .{
             .url = "git+https://github.com/c4milo/rotor#3fc6a58e273c370c10dff06bcc538f994ab4b53b",
             .hash = "rotor-0.12.0-YZkxROxXKgBnFxrAxICWP-iTRrD68LHZg_2yIn7ArcaB",
-            .lazy = true,
         },
         // The linters, for cigarra's own build alone.
         .pepegrillo = .{

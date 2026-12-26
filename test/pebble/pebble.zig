@@ -22,6 +22,7 @@ pub fn main(process: std.process.Init) !void {
     try world.expect_wrong_proof_refused(&.{ .name = "wrong.example.test", .profile = "default" });
     try wrong_server(world);
     try silent_server(world);
+    try silent_handshake(world);
 }
 
 /// Neither a server whose certificate has another name nor a port with no server gives an answer.
@@ -30,30 +31,50 @@ fn wrong_server(world: *World) !void {
         try world.connect(url);
         // As a program does after a new lookup of the name.
         world.authority.set_addresses((&server.loopback)[0..1]);
-        world.authority.send(&.{ .method = .GET, .url = url }, world.loop.now_ns());
+        world.authority.send(&.{ .method = .GET, .url = url });
         if (try world.wait_for_answer() != .lost) return error.WrongServerTrusted;
         try world.disconnect();
     }
     std.debug.print("pebble: a server with another name, and a closed port, give no answer\n", .{});
 }
 
-/// A server that takes the connection and says nothing. The client gives up in time, and ends the connection.
+/// A server that takes the request and gives no answer: the one of `pebble_check.sh`. The client gives up in time,
+/// and ends the connection.
 fn silent_server(world: *World) !void {
+    const url = "https://localhost:14443/dir";
+    try world.connect(url);
+    var last_port: ?u16 = null;
+    for (0..2) |_| {
+        world.authority.send(&.{ .method = .GET, .url = url });
+        for (0..5) |_| try world.pass();
+        if (world.authority.take_answer() != null) return error.AnswerTooEarly;
+        const port = try world.authority_port();
+        if (port == null or port == last_port) return error.ConnectionNotNew;
+        last_port = port;
+        // As if the whole time limit had passed.
+        world.authority.exchange.deadline_ns = world.reactor.now_ns();
+        if (try world.wait_for_answer() != .lost) return error.SilenceIsAnAnswer;
+        for (0..5) |_| try world.pass();
+        if (try world.authority_port() != null) return error.ConnectionStays;
+    }
+    try world.disconnect();
+    std.debug.print("pebble: a silent server is given up after {d} seconds\n", .{cigarra.limits.answer_wait_ns_max / std.time.ns_per_s});
+}
+
+/// A server that takes the connection and does not answer the TLS handshake. colibri has its own time limit for
+/// this, and its clock is the reactor's, so the test waits for real.
+fn silent_handshake(world: *World) !void {
     const listener = try rotor.sync.listen(&.ipv4(.{ 127, 0, 0, 1 }, 0), .{ .backlog = 4, .reuse_port = false });
     defer rotor.sync.close_now(listener);
     var buffer: [64]u8 = undefined;
     const url = try std.fmt.bufPrint(&buffer, "https://localhost:{d}/dir", .{(try rotor.sync.local_address(listener)).port});
     try world.connect(url);
-    for (1..3) |tries| {
-        world.authority.send(&.{ .method = .GET, .url = url }, world.loop.now_ns());
-        for (0..5) |_| try world.pass();
-        if (world.authority.take_answer(world.loop.now_ns()) != null) return error.AnswerTooEarly;
-        world.loop.skipped_ns += world.authority.wake_time().? - world.loop.now_ns();
-        if (try world.wait_for_answer() != .lost) return error.SilenceIsAnAnswer;
-        for (0..5) |_| try world.pass();
-        if (world.authority_host.sockets.has_open()) return error.ConnectionStays;
-        if (world.authority_host.sockets.opened != tries) return error.ConnectionNotNew;
-    }
+    world.authority.send(&.{ .method = .GET, .url = url });
+    const start_ns = world.reactor.now_ns();
+    if (try world.wait_for_answer() != .lost) return error.SilenceIsAnAnswer;
+    if (world.reactor.now_ns() - start_ns >= cigarra.limits.answer_wait_ns_max) return error.HandshakeHasNoLimit;
+    for (0..5) |_| try world.pass();
+    if (try world.authority_port() != null) return error.ConnectionStays;
     try world.disconnect();
-    std.debug.print("pebble: a silent server is given up after {d} seconds\n", .{cigarra.limits.answer_wait_ns_max / std.time.ns_per_s});
+    std.debug.print("pebble: a server that does not answer the TLS handshake is given up too\n", .{});
 }

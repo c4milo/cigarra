@@ -22,21 +22,23 @@ pub fn build(b: *std.Build) void {
     const optimize = b.option(std.builtin.OptimizeMode, "optimize", "How to optimize (default: ReleaseSafe)") orelse .ReleaseSafe;
     const release = optimize != .Debug;
     const stdx = b.dependency("stdx", .{ .target = target, .release = release, .crypto = true });
-    const colibri = b.dependency("colibri", .{ .target = target, .release = release });
+    // With `rotor`, colibri's clients can join the reactor of a program. A program that uses colibri or rotor itself
+    // asks for them with the same options, or Zig builds two of each.
+    const colibri = b.dependency("colibri", .{ .target = target, .release = release, .rotor = true });
+    const rotor = b.dependency("rotor", .{ .target = target, .release = release });
     const cocuyo = b.dependency("cocuyo", .{ .target = target, .release = release });
     const cigarra = b.addModule("cigarra", .{ .root_source_file = b.path("src/cigarra.zig"), .target = target, .optimize = optimize });
     cigarra.addImport("stdx", stdx.module("stdx"));
     cigarra.addImport("colibri", colibri.module("colibri"));
     cigarra.addImport("cocuyo", cocuyo.module("cocuyo"));
+    cigarra.addImport("rotor", rotor.module("rotor"));
 
     // The rest is for cigarra alone: a program that depends on it fetches no tool.
     if (b.pkg_hash.len != 0) return;
     const test_step = b.step("test", "Run the tests, the lint and the format check");
     add_tests(b, test_step, cigarra, stdx.module("stdx"));
-    if (b.lazyDependency("rotor", .{ .target = target, .release = release })) |rotor| {
-        cocuyo.module("cocuyo_rotor").addImport("rotor", rotor.module("rotor"));
-        add_server_checks(b, cigarra, rotor.module("rotor"), cocuyo.module("cocuyo_rotor"));
-    }
+    cocuyo.module("cocuyo_rotor").addImport("rotor", rotor.module("rotor"));
+    add_server_checks(b, cigarra, cocuyo.module("cocuyo_rotor"));
     const pepegrillo = b.lazyDependency("pepegrillo", .{}) orelse return;
     const tools = lint.add(b, pepegrillo.module("pepegrillo"));
     commits.add_lint(b, tools.commit_lint);
@@ -63,15 +65,14 @@ fn add_tests(b: *std.Build, step: *std.Build.Step, cigarra: *std.Build.Module, s
 }
 
 /// The checks against the ACME servers of other people. `test` leaves them out, because they need Go and the network.
-fn add_server_checks(b: *std.Build, cigarra: *std.Build.Module, rotor: *std.Build.Module, cocuyo_rotor: *std.Build.Module) void {
+fn add_server_checks(b: *std.Build, cigarra: *std.Build.Module, cocuyo_rotor: *std.Build.Module) void {
     const storage = b.createModule(.{ .root_source_file = b.path("test/storage.zig"), .target = cigarra.resolved_target, .optimize = cigarra.optimize });
     storage.addImport("cigarra", cigarra);
     const server = b.createModule(.{ .root_source_file = b.path("test/server/server.zig"), .target = cigarra.resolved_target, .optimize = cigarra.optimize });
     server.addImport("storage", storage);
     server.addImport("cigarra", cigarra);
-    server.addImport("rotor", rotor);
     server.addImport("cocuyo_rotor", cocuyo_rotor);
-    for ([_][]const u8{ "stdx", "colibri" }) |name| server.addImport(name, cigarra.import_table.get(name).?);
+    for ([_][]const u8{ "stdx", "colibri", "rotor" }) |name| server.addImport(name, cigarra.import_table.get(name).?);
 
     for ([_][3][]const u8{
         .{ "pebble", "pebble-check", "Get certificates from Pebble, Let's Encrypt's test server" },
@@ -86,8 +87,7 @@ fn add_server_checks(b: *std.Build, cigarra: *std.Build.Module, rotor: *std.Buil
         const module = b.createModule(.{ .root_source_file = b.path(b.fmt("test/{s}/{s}.zig", .{ name, name })), .target = cigarra.resolved_target, .optimize = cigarra.optimize, .link_libc = true });
         module.addImport("cigarra", cigarra);
         module.addImport("server", server);
-        module.addImport("rotor", rotor);
-        for ([_][]const u8{ "cocuyo", "colibri" }) |library| module.addImport(library, cigarra.import_table.get(library).?);
+        for ([_][]const u8{ "cocuyo", "colibri", "rotor" }) |library| module.addImport(library, cigarra.import_table.get(library).?);
         const run = b.addSystemCommand(&.{b.fmt("test/{s}/{s}_check.sh", .{ name, name })});
         run.addArtifactArg(b.addExecutable(.{ .name = name, .root_module = module }));
         run.setCwd(b.path("."));

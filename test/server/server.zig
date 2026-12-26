@@ -5,14 +5,12 @@ const cigarra = @import("cigarra");
 const colibri = @import("colibri");
 const stdx = @import("stdx");
 const storage_module = @import("storage");
-const client_host = @import("client_host.zig");
+const reactor_module = @import("reactor.zig");
 const Dns = @import("dns.zig").Dns;
 const ChallengeServer = @import("challenge_server.zig").ChallengeServer;
 const ProofFiles = @import("proof_files.zig").ProofFiles;
 
 const AuthorityClient = cigarra.authority.Client;
-const Bucket = client_host.Hosted(cigarra.storage.Client, cigarra.storage.ClientOptions, 2);
-const CloudflareZone = client_host.Hosted(cigarra.cloudflare.Client, cigarra.cloudflare.ClientOptions, 3);
 const Renewer = cigarra.Renewer;
 const Time = cigarra.time.Time;
 
@@ -58,22 +56,19 @@ pub const World = struct {
     trusted: []const colibri.tls.Anchor,
     storage: storage_module.Storage,
     /// Takes the place of `storage` when `has_bucket`.
-    bucket: Bucket,
+    bucket: cigarra.storage.Client,
     has_bucket: bool,
     /// Takes the place of `challenges` when `has_zone`.
-    zone: CloudflareZone,
+    zone: cigarra.cloudflare.Client,
     has_zone: bool,
     /// Takes the place of `challenges` when `has_files`.
     files: ProofFiles,
     has_files: bool,
     /// Only a check that calls `open_dns` has it.
     dns: Dns,
-    loop: client_host.Loop,
+    reactor: reactor_module.Reactor,
     authority: AuthorityClient,
-    authority_host: client_host.Host,
-    is_connected: bool,
     challenges: ChallengeServer,
-    challenges_host: client_host.Host,
     renewer: Renewer,
     /// The name of the renewer's certificate.
     name: []const u8,
@@ -81,6 +76,9 @@ pub const World = struct {
     /// What the test adds to the wall clock, to come to a renewal.
     skipped_ms: Time,
     requests: usize,
+    /// How many connections to the authority the requests took, and the port of the last one on this side.
+    connections: usize,
+    last_port: ?u16,
 
     /// The first argument of the program is the file with the certificate authority of the server's own certificate.
     pub fn init(world: *World, process: std.process.Init, server: *const Server) !void {
@@ -93,15 +91,15 @@ pub const World = struct {
         world.crypto = stdx.crypto.init(.detect(), .init(&world.random, Random.fill));
         world.trusted = try colibri.tls.pem.anchors(file, try arena.alloc(u8, file.len), try arena.alloc(colibri.tls.Anchor, trusted_max));
         world.storage = .{ .arena = arena };
-        world.is_connected = false;
         world.has_bucket = false;
         world.has_zone = false;
         world.has_files = false;
         world.skipped_ms = 0;
         world.requests = 0;
-        try world.loop.init();
-        try world.challenges.init(&world.server.address, 8055, world.crypto.features, world.loop.now_ns());
-        world.challenges_host = .{ .client = &world.challenges.http, .sockets = .{ .loop = &world.loop, .client_number = 1 } };
+        world.connections = 0;
+        world.last_port = null;
+        try world.reactor.init();
+        try world.challenges.init(&world.server.address, 8055, world.crypto.features, &world.reactor.attached());
     }
 
     /// The right time, which a signature must have.
@@ -125,19 +123,26 @@ pub const World = struct {
             .trusted = world.trusted,
             .user_agent = "cigarra-test/1",
             .unix_seconds = world.unix_seconds(),
-            .now_ns = world.loop.now_ns(),
+            .attached = world.reactor.attached(),
         });
-        world.authority_host = .{ .client = &world.authority.http, .sockets = .{ .loop = &world.loop, .client_number = 0 } };
-        world.is_connected = true;
+    }
+
+    /// The port on this side of the open connection to the authority. A new connection has another one.
+    pub fn authority_port(world: *const World) !?u16 {
+        return reactor_module.connection_port(&world.authority.http);
+    }
+
+    /// The one of the open connection to the bucket.
+    pub fn bucket_port(world: *const World) !?u16 {
+        return reactor_module.connection_port(&world.bucket.http);
     }
 
     pub fn disconnect(world: *World) !void {
         try world.stop(&world.authority.http);
         world.authority.deinit();
-        world.is_connected = false;
     }
 
-    pub fn stop(world: *World, http: *AuthorityClient.HttpClient) !void {
+    pub fn stop(world: *World, http: *cigarra.HttpClient) !void {
         http.shutdown();
         for (0..passes_max) |_| {
             if (http.stopped()) return;
@@ -157,11 +162,11 @@ pub const World = struct {
     };
 
     pub fn open_bucket(world: *World, options: *const BucketOptions) !void {
-        try world.bucket.init(&world.loop, &world.client_options(options));
+        try world.bucket.init(&world.client_options(options));
         world.has_bucket = true;
     }
 
-    pub fn client_options(world: *const World, options: *const BucketOptions) cigarra.storage.ClientOptions {
+    pub fn client_options(world: *World, options: *const BucketOptions) cigarra.storage.ClientOptions {
         return .{
             .crypto = world.crypto,
             .bucket_url = options.url,
@@ -171,13 +176,13 @@ pub const World = struct {
             .addresses = (&options.address)[0..1],
             .trusted = world.trusted,
             .unix_seconds = world.unix_seconds(),
-            .now_ns = world.loop.now_ns(),
+            .attached = world.reactor.attached(),
         };
     }
 
     pub fn close_bucket(world: *World) !void {
-        try world.stop(&world.bucket.client.http);
-        world.bucket.client.deinit();
+        try world.stop(&world.bucket.http);
+        world.bucket.deinit();
         world.has_bucket = false;
     }
 
@@ -189,12 +194,12 @@ pub const World = struct {
 
     /// The resolvers of the program, once for all its zones.
     pub fn open_dns(world: *World, options: *const cigarra.dns_challenge.Options) !void {
-        try world.dns.init(&world.loop, options, world.seed());
+        try world.dns.init(&world.reactor, options, world.seed());
     }
 
     /// The zone that takes the place of `pebble-challtestsrv`. It needs `open_dns` before.
     pub fn open_zone(world: *World, options: *const cigarra.cloudflare.ClientOptions) !void {
-        try world.zone.init(&world.loop, options);
+        try world.zone.init(options);
         world.has_zone = true;
     }
 
@@ -216,15 +221,15 @@ pub const World = struct {
     }
 
     pub fn close_zone(world: *World) !void {
-        try world.stop(&world.zone.client.http);
-        world.zone.client.deinit();
+        try world.stop(&world.zone.http);
+        world.zone.deinit();
         world.has_zone = false;
     }
 
     /// Does what the publisher asks. Returns why it failed, or null when the change is done.
     pub fn run_publisher(world: *World) !?cigarra.dns_challenge.Failure {
         const publisher = &world.dns.publisher;
-        const client = &world.zone.client;
+        const client = &world.zone;
         for (0..passes_max) |_| switch (publisher.next(world.now())) {
             .done => return null,
             .failed => |failure| return failure,
@@ -234,7 +239,7 @@ pub const World = struct {
                 .failure => |*failure| publisher.unanswered(failure, world.now()),
             },
             .write => |change| {
-                client.write(&change, world.loop.now_ns());
+                client.write(&change);
                 switch (try world.wait_for(client)) {
                     .written => publisher.written(),
                     .refused => |refusal| {
@@ -249,30 +254,18 @@ pub const World = struct {
     }
 
     pub fn pass(world: *World) !void {
-        const loop = &world.loop;
-        var wait_ns = world.challenges_host.turn(pass_wait_ns_max);
-        if (world.is_connected) wait_ns = world.authority_host.turn(wait_ns);
-        if (world.has_bucket) wait_ns = world.bucket.host.turn(wait_ns);
-        if (world.has_zone) wait_ns = world.zone.host.turn(wait_ns);
-        if (world.has_files) wait_ns = world.files.turn(wait_ns);
-        const count = try loop.rotor.tick(&loop.events, wait_ns);
-        for (loop.events[0..count]) |event| switch (client_host.Tag.of(event).client) {
-            0 => world.authority_host.complete(event),
-            1 => world.challenges_host.complete(event),
-            2 => world.bucket.host.complete(event),
-            3 => world.zone.host.complete(event),
-            ProofFiles.bucket_number => world.files.bucket.host.complete(event),
-            ProofFiles.web_number => world.files.web_host.complete(event),
-            client_host.Loop.dns_number => world.dns.complete(event),
-            else => unreachable,
-        };
+        try world.reactor.tick(pass_wait_ns_max);
     }
 
-    /// What came of the request of a client of the library.
-    pub fn wait_for(world: *World, client: anytype) !@typeInfo(@TypeOf(client.take_answer(0))).optional.child {
+    /// What came of the request of a client of the library. It asks only when the task `answers` ran. So a client that
+    /// forgets to schedule it fails here.
+    pub fn wait_for(world: *World, client: anytype) !@typeInfo(@TypeOf(client.take_answer())).optional.child {
+        var answers_count = world.reactor.answers_count;
         for (0..passes_max) |_| {
-            if (client.take_answer(world.loop.now_ns())) |answer| return answer;
             try world.pass();
+            if (answers_count == world.reactor.answers_count) continue;
+            answers_count = world.reactor.answers_count;
+            if (client.take_answer()) |answer| return answer;
         }
         return error.TooManyPasses;
     }
@@ -295,11 +288,13 @@ pub const World = struct {
         try world.start_renewer(wanted);
         defer world.renewer.deinit();
         world.requests = 0;
+        world.connections = 0;
+        world.last_port = null;
         const first_end = try world.get_certificate(wanted.name, 1);
         const first_requests = world.requests;
         world.skipped_ms = renews_after;
         if (try world.get_certificate(wanted.name, 2) < first_end) return error.NotRenewed;
-        if (world.authority_host.sockets.opened != 1) return error.ConnectionNotKept;
+        if (world.connections != 1) return error.ConnectionNotKept;
         try world.disconnect();
         std.debug.print("{s}: {s} with {t} and the profile {s}: {d} requests, and its renewal with {d}\n", .{
             world.server.name, wanted.name, wanted.challenge, wanted.profile orelse "-", first_requests, world.requests - first_requests,
@@ -442,20 +437,24 @@ pub const World = struct {
 
     pub fn read(world: *World, path: []const u8, signed_at: Time) !cigarra.storage.Answer {
         if (!world.has_bucket) return world.storage.read(path);
-        world.bucket.client.read(path, signed_at, world.loop.now_ns());
-        return world.wait_for(&world.bucket.client);
+        world.bucket.read(path, signed_at);
+        return world.wait_for(&world.bucket);
     }
 
     pub fn write(world: *World, wanted: *const cigarra.storage.Write) !cigarra.storage.Answer {
         if (!world.has_bucket) return world.storage.write(wanted);
-        world.bucket.client.write(wanted, world.unix_ms(), world.loop.now_ns());
-        return world.wait_for(&world.bucket.client);
+        world.bucket.write(wanted, world.unix_ms());
+        return world.wait_for(&world.bucket);
     }
 
     fn do_send(world: *World, request: *const cigarra.message.Request) !void {
         world.requests += 1;
-        world.authority.send(request, world.loop.now_ns());
-        switch (try world.wait_for_answer()) {
+        world.authority.send(request);
+        const answer = try world.wait_for_answer();
+        const port = try world.authority_port();
+        if (port == null or port != world.last_port) world.connections += 1;
+        world.last_port = port;
+        switch (answer) {
             .received => |response| world.renewer.received(response, world.now()),
             .lost => world.renewer.lost(world.now()),
         }

@@ -1,9 +1,8 @@
 //! Adds and removes the files of proofs in a public bucket, one at a time, over HTTPS. The bucket holds proofs alone,
 //! and never the certificates.
 //!
-//! It opens no socket. Its `http` is a hosted client of colibri, which the program runs on its own loop beside its
-//! other ones. For each `write` of an `http_challenge.Publisher`, the program calls `write` here, and then
-//! `take_answer` after each turn of the loop until there is one.
+//! It works on the program's own reactor. For each `write` of an `http_challenge.Publisher`, the program calls
+//! `write` here, and then `take_answer` when its task `answers` runs.
 const std = @import("std");
 const colibri = @import("colibri");
 const https_exchange = @import("../https_exchange.zig");
@@ -26,12 +25,10 @@ pub const Answer = union(enum) {
 /// It has about 400 KiB, too large for a stack, and stays in place while it lives. One is enough for all the
 /// certificates that take turns.
 pub const Client = struct {
-    /// The program's loop runs it: `turn`, `complete`, `shutdown` and `stopped`.
+    /// The program calls its `shutdown` and `stopped` before `deinit`.
     http: Http,
     bucket: bucket_module.Bucket,
     kind: Change.Kind,
-
-    pub const HttpClient = Http;
 
     pub fn init(client: *Client, options: *const bucket_module.Options) bucket_module.InitError!void {
         // The storage gives this header back with the file, so no cache on the way to the authority keeps it.
@@ -40,7 +37,7 @@ pub const Client = struct {
 
     /// Ends the client. The program calls it after `http.stopped()`.
     pub fn deinit(client: *Client) void {
-        client.http.deinit();
+        client.bucket.exchange.deinit();
         client.* = undefined;
     }
 
@@ -51,31 +48,24 @@ pub const Client = struct {
 
     /// Adds or removes a file. Its path and its content stay in place until `take_answer` gives an answer, as those
     /// of a publisher do. Each file has a name of its own, so the write needs no condition. `now` is the wall clock,
-    /// which the signature holds. The program turns `http` next.
-    pub fn write(client: *Client, change: *const Change, now: Time, now_ns: u64) void {
+    /// which the signature holds.
+    pub fn write(client: *Client, change: *const Change, now: Time) void {
         client.kind = change.kind;
         switch (change.kind) {
-            .add => client.bucket.put(change.path, change.content, .none, now, now_ns),
-            .remove => client.bucket.delete(change.path, now, now_ns),
+            .add => client.bucket.put(change.path, change.content, .none, now),
+            .remove => client.bucket.delete(change.path, now),
         }
     }
 
-    /// What came of the change, once it ended. The program calls it after each turn of its loop, and at `wake_time`
-    /// too.
-    pub fn take_answer(client: *Client, now_ns: u64) ?Answer {
-        const ended = client.bucket.take(now_ns) orelse return null;
+    /// What came of the change, once it ended. The program calls it when its task `answers` runs.
+    pub fn take_answer(client: *Client) ?Answer {
+        const ended = client.bucket.take() orelse return null;
         return answer_to(client.kind, ended.reply);
     }
 
-    /// When the program calls `take_answer` at the latest: at once for an answer that is there. Null when no
-    /// request runs.
-    pub fn wake_time(client: *const Client) ?u64 {
-        return client.bucket.exchange.wake_time();
-    }
-
     /// Forgets the change, for a program that ends its renewer.
-    pub fn cancel(client: *Client, now_ns: u64) void {
-        client.bucket.exchange.cancel(now_ns);
+    pub fn cancel(client: *Client) void {
+        client.bucket.exchange.cancel();
     }
 };
 

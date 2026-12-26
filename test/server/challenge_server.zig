@@ -4,7 +4,9 @@ const std = @import("std");
 const cigarra = @import("cigarra");
 const colibri = @import("colibri");
 
-const Http = cigarra.authority.Client.HttpClient;
+const reactor_module = @import("reactor.zig");
+
+const Http = cigarra.HttpClient;
 
 pub const ChallengeServer = struct {
     http: Http,
@@ -13,11 +15,13 @@ pub const ChallengeServer = struct {
     body: [1024]u8,
     is_finished: bool,
 
-    pub fn init(server: *ChallengeServer, address: *const colibri.client.Address, port: u16, features: @FieldType(colibri.client.Config, "cpu_features"), now_ns: u64) !void {
+    pub fn init(server: *ChallengeServer, address: *const colibri.client.Address, port: u16, features: @FieldType(colibri.client.Config, "cpu_features"), attached: *const cigarra.AttachedOptions) !void {
         try server.http.init(&.{
+            .loop = attached.loop,
+            .group = attached.group,
             .destination = .{ .addresses = address[0..1], .port = port },
             .pool = .{ .authority = "localhost", .protocols = .{ .h2 = false, .h3 = false }, .cpu_features = features },
-            .now = .{ .unix_seconds = 0, .monotonic_ns = now_ns },
+            .unix_seconds = 0,
         }, server);
     }
 

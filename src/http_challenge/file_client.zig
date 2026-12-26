@@ -1,8 +1,8 @@
 //! Gets one file from a web server, over HTTP or HTTPS, for one `look` of a `Publisher`.
 //!
-//! It opens no socket. Its `http` is a hosted client of colibri, which the program runs on its own loop beside its
-//! other ones. Each look can go to another server, so each one has a client of its own: `start`, then `take_answer`
-//! after each turn of the loop until there is one, then `http.shutdown()`, and `deinit` after `http.stopped()`.
+//! It works on the program's own reactor. Each look can go to another server, so each one has a client of its own:
+//! `start`, then `take_answer` when the program's task `answers` runs, then `http.shutdown()`, and `deinit` after
+//! `http.stopped()`.
 const std = @import("std");
 const colibri = @import("colibri");
 const stdx = @import("stdx");
@@ -23,8 +23,8 @@ pub const Options = struct {
     user_agent: []const u8,
     /// The wall clock, for the dates of the certificate.
     unix_seconds: u64,
-    /// The clock of the program's loop.
-    now_ns: u64,
+    /// The program's reactor, which the client works on.
+    attached: https_exchange.AttachedOptions,
 };
 
 /// What the web server answered. It stays good until `deinit`.
@@ -46,7 +46,7 @@ pub const Answer = union(enum) {
 
 /// It has about 400 KiB, too large for a stack, and stays in place while it lives.
 pub const Client = struct {
-    /// The program's loop runs it: `turn`, `complete`, `shutdown` and `stopped`.
+    /// The program calls its `shutdown` and `stopped` before `deinit`.
     http: Http,
     exchange: https_exchange.Exchange,
     headers: [2]colibri.http.Field,
@@ -54,10 +54,7 @@ pub const Client = struct {
     authority: Text(limits.name_bytes_max + ":65535".len),
     address: colibri.client.Address,
 
-    pub const HttpClient = Http;
-
-    /// Opens a client and sends its request. `look` stays in place until `take_answer` gives an answer. The program
-    /// turns `http` next.
+    /// Opens a client and sends its request. `look` stays in place until `take_answer` gives an answer.
     pub fn start(client: *Client, options: *const Options, look: *const Look) Http.InitError!void {
         client.authority = Text(client.authority.bytes.len).from(look.host) catch unreachable; // A host has a bound.
         const default_port: u16 = if (look.is_secure) 443 else 80;
@@ -76,21 +73,20 @@ pub const Client = struct {
             .addresses = (&client.address)[0..1],
             .trusted = if (look.is_secure) options.trusted else null,
             .unix_seconds = options.unix_seconds,
-            .now_ns = options.now_ns,
+            .attached = options.attached,
         });
-        client.exchange.send(.{ .method = "GET", .path = look.path, .headers = &client.headers }, options.now_ns);
+        client.exchange.send(.{ .method = "GET", .path = look.path, .headers = &client.headers });
     }
 
     /// Ends the client. The program calls it after `http.stopped()`.
     pub fn deinit(client: *Client) void {
-        client.http.deinit();
+        client.exchange.deinit();
         client.* = undefined;
     }
 
-    /// What came of the look, once it ended. The program calls it after each turn of its loop, and at `wake_time`
-    /// too.
-    pub fn take_answer(client: *Client, now_ns: u64) ?Answer {
-        const ended = client.exchange.take(now_ns) orelse return null;
+    /// What came of the look, once it ended. The program calls it when its task `answers` runs.
+    pub fn take_answer(client: *Client) ?Answer {
+        const ended = client.exchange.take() orelse return null;
         return switch (ended) {
             .lost => if (client.exchange.response.result == .refused) .unconnected else .unreached,
             .response => |response| .{ .reply = reply_of(response, response.body_received()) },
@@ -98,15 +94,9 @@ pub const Client = struct {
         };
     }
 
-    /// When the program calls `take_answer` at the latest: at once for an answer that is there. Null when no
-    /// request runs.
-    pub fn wake_time(client: *const Client) ?u64 {
-        return client.exchange.wake_time();
-    }
-
     /// Forgets the look, for a program that ends its renewer.
-    pub fn cancel(client: *Client, now_ns: u64) void {
-        client.exchange.cancel(now_ns);
+    pub fn cancel(client: *Client) void {
+        client.exchange.cancel();
     }
 };
 

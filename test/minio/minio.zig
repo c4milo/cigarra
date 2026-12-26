@@ -19,8 +19,11 @@ pub fn main(process: std.process.Init) !void {
     const world = &shared_world;
     try world.init(process, &.{ .name = "minio", .directory_url = "https://localhost:14000/dir" });
     try world.open_bucket(&right);
+    // Any read opens the connection.
+    _ = try world.read("first", world.unix_ms());
+    const port = try world.bucket_port();
     try world.get_and_renew(&.{ .name = "*.us.example.test", .profile = "default" }, 70 * cigarra.time.day_ms);
-    if (world.bucket.host.sockets.opened != 1) return error.ConnectionNotKept;
+    if (port == null or try world.bucket_port() != port) return error.ConnectionNotKept;
     try conditions(world);
     try largest_object(world);
     try wrong_clock(world);

@@ -1,8 +1,7 @@
 //! Sends the requests of a renewer or of an issuance to the authority, one at a time, over HTTPS.
 //!
-//! It opens no socket. Its `http` is a hosted client of colibri, which the program runs on its own loop beside
-//! its other ones. For each `send` of the library, the program calls `send` here, and then `take_answer` after
-//! each turn of the loop until there is one.
+//! It works on the program's own reactor. For each `send` of the library, the program calls `send` here, and then
+//! `take_answer` when its task `answers` runs.
 const std = @import("std");
 const colibri = @import("colibri");
 const stdx = @import("stdx");
@@ -27,8 +26,8 @@ pub const Options = struct {
     user_agent: []const u8,
     /// The wall clock, for the dates of the authority's certificate.
     unix_seconds: u64,
-    /// The clock of the program's loop.
-    now_ns: u64,
+    /// The program's reactor, which the client works on.
+    attached: https_exchange.AttachedOptions,
 };
 
 /// What came of a request. It stays good until the next `send`.
@@ -47,7 +46,7 @@ pub const InitError = Http.InitError || error{
 /// It has about 400 KiB, too large for a stack, and stays in place while it lives. One is enough for all the
 /// renewers of an authority that take turns.
 pub const Client = struct {
-    /// The program's loop runs it: `turn`, `complete`, `shutdown` and `stopped`.
+    /// The program calls its `shutdown` and `stopped` before `deinit`.
     http: Http,
     /// The start of each URL that a request may have.
     origin: []const u8,
@@ -55,8 +54,6 @@ pub const Client = struct {
     headers: [3]colibri.http.Field,
     exchange: https_exchange.Exchange,
     answer: message.Response,
-
-    pub const HttpClient = Http;
 
     pub fn init(client: *Client, options: *const Options) InitError!void {
         const url = options.directory_url;
@@ -74,13 +71,13 @@ pub const Client = struct {
             .addresses = options.addresses,
             .trusted = options.trusted,
             .unix_seconds = options.unix_seconds,
-            .now_ns = options.now_ns,
+            .attached = options.attached,
         });
     }
 
     /// Ends the client. The program calls it after `http.stopped()`.
     pub fn deinit(client: *Client) void {
-        client.http.deinit();
+        client.exchange.deinit();
         client.* = undefined;
     }
 
@@ -90,21 +87,20 @@ pub const Client = struct {
     }
 
     /// Sends a request. Its URL and its body stay in place until `take_answer` gives an answer, as those of a
-    /// renewer do. The program turns `http` next.
-    pub fn send(client: *Client, request: *const message.Request, now_ns: u64) void {
+    /// renewer do.
+    pub fn send(client: *Client, request: *const message.Request) void {
         const path = path_in(client.origin, request.url);
         client.exchange.send(if (path) |known| .{
             .method = @tagName(request.method),
             .path = known,
             .headers = client.headers[0..if (request.method == .POST) 3 else 2],
             .body = request.body,
-        } else null, now_ns);
+        } else null);
     }
 
-    /// What came of the request, once it ended. The program calls it after each turn of its loop, and at
-    /// `wake_time` too.
-    pub fn take_answer(client: *Client, now_ns: u64) ?Answer {
-        switch (client.exchange.take(now_ns) orelse return null) {
+    /// What came of the request, once it ended. The program calls it when its task `answers` runs.
+    pub fn take_answer(client: *Client) ?Answer {
+        switch (client.exchange.take() orelse return null) {
             .lost, .too_large => return .lost,
             .response => |response| {
                 client.answer = answer_of(response);
@@ -113,15 +109,9 @@ pub const Client = struct {
         }
     }
 
-    /// When the program calls `take_answer` at the latest: at once for an answer that is there. Null when no
-    /// request runs.
-    pub fn wake_time(client: *const Client) ?u64 {
-        return client.exchange.wake_time();
-    }
-
     /// Forgets the request, for a program that ends its renewer.
-    pub fn cancel(client: *Client, now_ns: u64) void {
-        client.exchange.cancel(now_ns);
+    pub fn cancel(client: *Client) void {
+        client.exchange.cancel();
     }
 };
 
