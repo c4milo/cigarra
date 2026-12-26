@@ -36,3 +36,17 @@ jobs:
         run: zig build lint-commits
       - name: Test, get certificates from Pebble and step-ca, keep them in MinIO, and prove names through a stand-in for Cloudflare and with files
         run: zig build test pebble-check step-ca-check minio-check cloudflare-check http-challenge-check
+
+  # Every order of the steps of two copies, up to a bound: spec/tla/takeover/README.md.
+  model:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the model of a takeover
+        # The script checks the hash of the jar before it runs it.
+        run: |
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
+            --output "$RUNNER_TEMP/tla2tools.jar" \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          TLA2TOOLS_JAR="$RUNNER_TEMP/tla2tools.jar" spec/tla/takeover/check.sh
