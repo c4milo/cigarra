@@ -28,6 +28,10 @@ pub const protected_bytes_max = 2048;
 pub const request_bytes_max = 8192;
 /// The longest answer that a program gives to the library, in bytes.
 pub const response_bytes_max = 65536;
+/// The headers of one answer, in bytes. Let's Encrypt's have fewer than 1 KiB.
+pub const response_header_bytes_max = 8192;
+/// The longest wait for an answer, with the time to connect.
+pub const answer_wait_ns_max = 30 * time.second_ms * time.ms_ns;
 /// The PEM file of a certificate and its intermediates. Let's Encrypt's have fewer than 8 KiB.
 pub const chain_bytes_max = 16384;
 /// The certificates of one chain.

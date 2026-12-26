@@ -4,6 +4,8 @@ const std = @import("std");
 pub const Time = i64;
 
 pub const second_ms = 1_000;
+/// The nanoseconds of a millisecond, for the clock that measures how long a wait took.
+pub const ms_ns = 1_000_000;
 pub const minute_ms = 60 * second_ms;
 pub const hour_ms = 60 * minute_ms;
 pub const day_ms = 24 * hour_ms;

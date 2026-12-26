@@ -8,8 +8,9 @@ Let's Encrypt limits how many certificates, orders and failed checks each accoun
 program stays under each limit, also when it crashes, when an answer is lost, and when several copies of it run.
 
 > [!NOTE]
-> It is not ready for use. It is tested against a simulated Let's Encrypt and a simulated object storage, and it has
-> not yet asked a real authority for a certificate. The part that connects to the network comes next.
+> It is not ready for use. It gets and renews certificates from [Pebble](https://github.com/letsencrypt/pebble), Let's
+> Encrypt's test server, and has not yet asked Let's Encrypt itself. The parts that write to an object storage and that
+> publish the proofs come next. Until then, a program brings its own.
 
 ## How it works
 
@@ -50,6 +51,34 @@ switch (renewer.next(now)) {
     .rest => |rest| {}, // The same. `rest.trouble` says what is wrong, if something is.
 }
 ```
+
+`cigarra.authority.Client` sends the requests. It is an HTTPS client of
+[colibri](https://github.com/c4milo/colibri) that the program runs on its own event loop, beside its other work:
+
+```zig
+// Once, with the addresses of the authority and the certificate authorities that the program trusts.
+try client.init(&.{
+    .crypto = crypto,
+    .directory_url = cigarra.authority.staging_url,
+    .addresses = &addresses,
+    .trusted = trusted,
+    .user_agent = "example/1.0",
+    .unix_seconds = unix_seconds,
+    .now_ns = now_ns,
+});
+
+// For each `send`.
+client.send(&request, now_ns);
+
+// After each turn of the loop, and at `client.wake_time()`.
+if (client.take_answer(now_ns)) |answer| switch (answer) {
+    .received => |response| renewer.received(response, now),
+    .lost => renewer.lost(now),
+};
+```
+
+One client serves all the renewers of an authority that take turns. The loop turns `client.http` as each hosted client of colibri. `test/pebble/client_host.zig` does so on
+[rotor](https://github.com/c4milo/rotor).
 
 A server reads the certificate with `cigarra.stored_certificate`, which checks its key, its name and its dates. The
 key opens only with the chain that the renewer stored it with, so nobody who can write to the storage can put another
@@ -96,6 +125,12 @@ wait, cigarra waits for that long, up to 7 days. The limits are from
 
 - Zig 0.16.
 - [stdx](https://github.com/c4milo/stdx), for its cryptography, JSON and X.509.
+- [colibri](https://github.com/c4milo/colibri), for HTTPS. A program that uses both libraries names the same versions.
+
+## Tests
+
+`zig build test` runs whole issuances against a simulated authority. `zig build pebble-check` gets and renews
+certificates from Pebble, over real connections. It needs Go 1.21 or later, and builds Pebble with it.
 
 ## License
 
