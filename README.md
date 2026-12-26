@@ -55,8 +55,8 @@ authorities speak it too.
 
 | Part | State |
 | --- | --- |
-| Get and renew a certificate, and stay under the limits | Works with Pebble, Let's Encrypt's test server |
-| HTTPS requests to Let's Encrypt | Works with Pebble |
+| Get and renew a certificate, and stay under the limits | Works with Pebble, step-ca and Boulder |
+| HTTPS requests to Let's Encrypt | Works with Pebble, step-ca and Boulder |
 | Read and write Amazon S3 and other storages with its API | Next. Until then, your program does it |
 | Publish the proof in Cloudflare's DNS | Planned. Until then, your program does it |
 | Serve the proof from a web server | Planned. Until then, your program does it |
@@ -76,7 +76,7 @@ zig build pebble-check --summary all
 ```
 
 It builds [Pebble](https://github.com/letsencrypt/pebble) with Go and starts it. It asks Let's Encrypt for nothing.
-[`test/pebble/pebble.zig`](test/pebble/pebble.zig) is a whole program that uses Cigarra.
+[`test/server/server.zig`](test/server/server.zig) has the loop of a whole program that uses Cigarra.
 
 ## Install
 
@@ -170,7 +170,7 @@ if (client.take_answer(now_ns)) |answer| switch (answer) {
 ```
 
 The client takes about 400 KiB, so give it a place of its own and not one on the stack. One client can serve many
-renewers that take turns. [`test/pebble/client_host.zig`](test/pebble/client_host.zig) shows
+renewers that take turns. [`test/server/client_host.zig`](test/server/client_host.zig) shows
 how to run it on [rotor](https://github.com/c4milo/rotor), an event loop.
 
 ## Use the certificate on a server
@@ -245,6 +245,11 @@ says what to do. After a crash, give the saved account, order and key to `init`,
 - `zig build test` runs years of renewals against a simulated Let's Encrypt that enforces the limits above. It stops
   the program at each step, loses answers, and runs three copies at once.
 - `zig build pebble-check` gets and renews certificates from Pebble over real connections.
+- `zig build step-ca-check` does the same with [step-ca](https://github.com/smallstep/certificates), a private
+  certificate authority that works differently: its certificates last a day, and it does not say when to renew.
+- `zig build boulder-check` does the same with [Boulder](https://github.com/letsencrypt/boulder), the software that
+  Let's Encrypt runs. You start Boulder first.
+- [docs/conformance.md](docs/conformance.md) lists the rules of the ACME standards that Cigarra follows, and what checks each one.
 
 No test asks Let's Encrypt for anything.
 
