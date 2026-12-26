@@ -5,6 +5,7 @@ const cocuyo = @import("cocuyo");
 const limits = @import("../limits.zig");
 const Time = @import("../time.zig").Time;
 const dns_answer = @import("dns_answer.zig");
+const look_wait_ms = @import("../challenge/publish_pace.zig").look_wait_ms;
 
 const NameServer = struct {
     name: cocuyo.Name,
@@ -79,8 +80,7 @@ pub const List = struct {
         list.looks += 1;
         if (list.looks == limits.proof_looks_max) return .hidden;
         list.index = list.next_hidden(0).?; // With none, the proof is shown.
-        const doublings = @min(list.looks - 1, 16);
-        return .{ .wait = @min(@as(Time, limits.proof_look_wait_ms_min) << @intCast(doublings), limits.proof_look_wait_ms_max) };
+        return .{ .wait = look_wait_ms(list.looks) };
     }
 
     /// The next server from here on that did not show the proof yet.

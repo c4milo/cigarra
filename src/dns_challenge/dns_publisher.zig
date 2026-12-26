@@ -8,6 +8,7 @@ const std = @import("std");
 const cocuyo = @import("cocuyo");
 const limits = @import("../limits.zig");
 const challenge_proof = @import("../challenge/challenge_proof.zig");
+const Pace = @import("../challenge/publish_pace.zig").Pace;
 const Text = @import("../text.zig").Text;
 const Time = @import("../time.zig").Time;
 const dns_answer = @import("dns_answer.zig");
@@ -75,13 +76,8 @@ pub const Publisher = struct {
     options: Options,
     purpose: Change.Kind = .add,
     state: enum { idle, alias, wildcard, zone, address, change, look, done, failed } = .idle,
-    is_awaiting: bool = false,
-    tries: u32 = 0,
+    pace: Pace = .{},
     failure: Failure = undefined,
-    /// When the first step was given. The whole work has a time limit.
-    started_at: ?Time = null,
-    waits_since: Time = 0,
-    waits_until: Time = 0,
 
     /// Where the record goes: the name of the proof, or the one that its alias leads to.
     name: cocuyo.Name = .empty,
@@ -123,13 +119,12 @@ pub const Publisher = struct {
     }
 
     pub fn next(publisher: *Publisher, now: Time) Step {
-        std.debug.assert(!publisher.is_awaiting and publisher.state != .idle);
-        // A clock that went back ends the wait.
-        if (now >= publisher.waits_since and now < publisher.waits_until) return .{ .wait = publisher.waits_until };
-        publisher.waits_until = 0;
-        const started_at = publisher.started_at orelse now;
-        publisher.started_at = started_at;
-        if (now - started_at >= limits.publish_ms_max) publisher.fail_late();
+        std.debug.assert(publisher.state != .idle);
+        switch (publisher.pace.next(now)) {
+            .wait => |until| return .{ .wait = until },
+            .late => publisher.fail_late(),
+            .go => {},
+        }
         switch (publisher.state) {
             .idle => unreachable,
             .done => return .done,
@@ -140,7 +135,7 @@ pub const Publisher = struct {
             .address => return publisher.ask(&publisher.servers.current().name, if (publisher.servers.asks_ipv6) .aaaa else .a),
             .look => return publisher.ask_server(),
             .change => {
-                publisher.is_awaiting = true;
+                publisher.pace.is_awaiting = true;
                 return .{ .write = .{ .kind = publisher.purpose, .name = publisher.name_text.slice(), .content = publisher.content.slice() } };
             },
         }
@@ -156,7 +151,7 @@ pub const Publisher = struct {
     }
 
     fn ask(publisher: *Publisher, name: *const cocuyo.Name, kind: cocuyo.Kind) Step {
-        publisher.is_awaiting = true;
+        publisher.pace.is_awaiting = true;
         publisher.question = .{ .name = name.*, .kind = kind, .absolute = true };
         return .{ .ask = .{ .config = publisher.options.resolvers, .question = &publisher.question } };
     }
@@ -175,7 +170,7 @@ pub const Publisher = struct {
     }
 
     pub fn answered(publisher: *Publisher, answer: *const cocuyo.Answer, now: Time) void {
-        publisher.end_step();
+        publisher.pace.end_step();
         switch (publisher.state) {
             .alias => publisher.read_alias(answer),
             .wildcard => publisher.compare_with_wildcard(answer),
@@ -193,13 +188,13 @@ pub const Publisher = struct {
     pub fn unanswered(publisher: *Publisher, failure: *const cocuyo.Failure, now: Time) void {
         const has_none = failure.err == error.NoData or failure.err == error.NameNotFound;
         if (!has_none and publisher.state != .look) {
-            const is_last_try = publisher.tries + 1 == limits.publish_tries_max;
+            const is_last_try = publisher.pace.tries + 1 == limits.publish_tries_max;
             if (publisher.state != .address or !is_last_try) return publisher.try_again(.resolver_unwell, now);
             // The name of this server cannot be looked up, so the authority cannot either. With no other server,
             // this is why.
             publisher.failure = .resolver_unwell;
         }
-        publisher.end_step();
+        publisher.pace.end_step();
         switch (publisher.state) {
             .alias => publisher.end_aliases(),
             .wildcard => publisher.follow_alias(),
@@ -212,13 +207,13 @@ pub const Publisher = struct {
 
     pub fn written(publisher: *Publisher) void {
         std.debug.assert(publisher.state == .change);
-        publisher.end_step();
+        publisher.pace.end_step();
         publisher.state = if (publisher.purpose == .add) .look else .done;
     }
 
     pub fn refused(publisher: *Publisher) void {
         std.debug.assert(publisher.state == .change);
-        publisher.end_step();
+        publisher.pace.end_step();
         publisher.fail(.change_refused);
     }
 
@@ -227,23 +222,8 @@ pub const Publisher = struct {
         publisher.try_again(.provider_unwell, now);
     }
 
-    fn end_step(publisher: *Publisher) void {
-        std.debug.assert(publisher.is_awaiting);
-        publisher.is_awaiting = false;
-        publisher.tries = 0;
-    }
-
     fn try_again(publisher: *Publisher, failure: Failure, now: Time) void {
-        std.debug.assert(publisher.is_awaiting);
-        publisher.is_awaiting = false;
-        publisher.tries += 1;
-        if (publisher.tries == limits.publish_tries_max) return publisher.fail(failure);
-        publisher.wait(limits.publish_wait_ms, now);
-    }
-
-    fn wait(publisher: *Publisher, wait_ms: Time, now: Time) void {
-        publisher.waits_since = now;
-        publisher.waits_until = now + wait_ms;
+        if (!publisher.pace.try_again(now)) publisher.fail(failure);
     }
 
     fn fail(publisher: *Publisher, failure: Failure) void {
@@ -308,7 +288,7 @@ pub const Publisher = struct {
     fn see(publisher: *Publisher, sight: name_servers.Sight, now: Time) void {
         switch (publisher.servers.see(sight)) {
             .more => {},
-            .wait => |wait_ms| publisher.wait(wait_ms, now),
+            .wait => |wait_ms| publisher.pace.wait(wait_ms, now),
             .shown => publisher.state = .done,
             .hidden => publisher.fail(.not_visible),
         }
