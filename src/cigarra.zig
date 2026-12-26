@@ -9,6 +9,7 @@ pub const problem = @import("problem.zig");
 pub const authority = @import("authority/authority.zig");
 pub const challenge = @import("challenge/challenge_proof.zig");
 pub const dns_challenge = @import("dns_challenge/dns_publisher.zig");
+pub const http_challenge = @import("http_challenge/http_publisher.zig");
 pub const cloudflare = @import("cloudflare/cloudflare.zig");
 pub const certificate = @import("certificate/certificate_chain.zig");
 pub const renewal = @import("renewal/renewal_plan.zig");

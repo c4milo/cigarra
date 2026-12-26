@@ -10,9 +10,6 @@ const Answer = cigarra.storage.Answer;
 /// The names of `minio_check.sh`.
 const right: World.BucketOptions = .{
     .url = "https://certificates.storage.test:9000",
-    .region = "us-east-1",
-    .access_key_id = "cigarra-test",
-    .secret_access_key = "cigarra-test-secret",
 };
 
 /// Too large for a stack.

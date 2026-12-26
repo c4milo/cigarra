@@ -25,9 +25,10 @@ go_install() {
   GOBIN="$work/bin" GOFLAGS=-mod=mod go install "$@" 2>>"$work/go.log"
 }
 
+# start_challenge_server [<address for http-01>]: with an empty one, it gives no files.
 start_challenge_server() {
   "$work/bin/pebble-challtestsrv" -defaultIPv6 "" -dnsserver 127.0.0.1:8053 -management 127.0.0.1:8055 \
-    -http01 127.0.0.1:5002 -https01 "" -tlsalpn01 "" -doh "" >"$work/challenges.log" 2>&1 &
+    -http01 "${1-127.0.0.1:5002}" -https01 "" -tlsalpn01 "" -doh "" >"$work/challenges.log" 2>&1 &
   servers+=($!)
 }
 
@@ -80,4 +81,39 @@ JSON
   PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=5 "$work/bin/pebble" -config "$work/config.json" -dnsserver 127.0.0.1:8053 \
     >"$work/pebble.log" 2>&1 &
   servers+=($!)
+}
+
+# The access key of MinIO, which the programs of the checks have too.
+readonly minio_version=RELEASE.2025-10-15T17-29-55Z minio_key=cigarra-test minio_secret=cigarra-test-secret
+
+install_minio() {
+  CGO_ENABLED=0 go_install "github.com/minio/minio@$minio_version"
+}
+
+# Starts MinIO on port 9000 for https://<bucket>.storage.test. $work/root.pem is then the authority of its certificate.
+start_minio() {
+  make_authority root "Test Root"
+  make_certificate server storage.test root -addext "basicConstraints=critical,CA:FALSE" \
+    -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=serverAuth" \
+    -addext "subjectAltName=DNS:storage.test,DNS:*.storage.test"
+  mkdir -p "$work/certs" "$work/data"
+  cp "$work/server.pem" "$work/certs/public.crt"
+  cp "$work/server.key" "$work/certs/private.key"
+  # With a domain, MinIO takes the bucket from the host, as Amazon S3 does.
+  MINIO_ROOT_USER=$minio_key MINIO_ROOT_PASSWORD=$minio_secret MINIO_DOMAIN=storage.test MINIO_BROWSER=off MINIO_UPDATE=off \
+    "$work/bin/minio" server --quiet --address 127.0.0.1:9000 --certs-dir "$work/certs" "$work/data" >"$work/minio.log" 2>&1 &
+  servers+=($!)
+}
+
+# ask_minio <bucket> <path and query> [<option of curl>...]: sends a signed request.
+ask_minio() {
+  local host="$1.storage.test" path=$2
+  shift 2
+  curl --silent --show-error --fail --noproxy '*' --retry 20 --retry-delay 1 --retry-all-errors --cacert "$work/root.pem" \
+    --resolve "$host:9000:127.0.0.1" --aws-sigv4 aws:amz:us-east-1:s3 --user "$minio_key:$minio_secret" \
+    "$@" "https://$host:9000$path" 2>>"$work/curl.log"
+}
+
+make_bucket() {
+  ask_minio "$1" / --request PUT
 }

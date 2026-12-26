@@ -8,6 +8,7 @@ const std = @import("std");
 const cocuyo = @import("cocuyo");
 const limits = @import("../limits.zig");
 const challenge_proof = @import("../challenge/challenge_proof.zig");
+const dns_question = @import("../challenge/dns_question.zig");
 const Pace = @import("../challenge/publish_pace.zig").Pace;
 const Text = @import("../text.zig").Text;
 const Time = @import("../time.zig").Time;
@@ -39,11 +40,7 @@ pub const Step = union(enum) {
     failed: Failure,
 };
 
-/// Both stay in place until the next step.
-pub const Ask = struct {
-    config: *const cocuyo.Config,
-    question: *const cocuyo.Question,
-};
+pub const Ask = dns_question.Ask;
 
 /// A TXT record. Another one of the same name can be there, and it stays.
 pub const Change = struct {
@@ -135,7 +132,7 @@ pub const Publisher = struct {
             .address => return publisher.ask(&publisher.servers.current().name, if (publisher.servers.asks_ipv6) .aaaa else .a),
             .look => return publisher.ask_server(),
             .change => {
-                publisher.pace.is_awaiting = true;
+                publisher.pace.begin_step();
                 return .{ .write = .{ .kind = publisher.purpose, .name = publisher.name_text.slice(), .content = publisher.content.slice() } };
             },
         }
@@ -151,7 +148,7 @@ pub const Publisher = struct {
     }
 
     fn ask(publisher: *Publisher, name: *const cocuyo.Name, kind: cocuyo.Kind) Step {
-        publisher.pace.is_awaiting = true;
+        publisher.pace.begin_step();
         publisher.question = .{ .name = name.*, .kind = kind, .absolute = true };
         return .{ .ask = .{ .config = publisher.options.resolvers, .question = &publisher.question } };
     }
@@ -186,7 +183,7 @@ pub const Publisher = struct {
     }
 
     pub fn unanswered(publisher: *Publisher, failure: *const cocuyo.Failure, now: Time) void {
-        const has_none = failure.err == error.NoData or failure.err == error.NameNotFound;
+        const has_none = dns_question.has_none(failure);
         if (!has_none and publisher.state != .look) {
             const is_last_try = publisher.pace.tries + 1 == limits.publish_tries_max;
             if (publisher.state != .address or !is_last_try) return publisher.try_again(.resolver_unwell, now);

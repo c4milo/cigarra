@@ -24,6 +24,12 @@ pub const Pace = struct {
         return if (now - started_at >= limits.publish_ms_max) .late else .go;
     }
 
+    /// The program gets a step that needs an answer.
+    pub fn begin_step(pace: *Pace) void {
+        std.debug.assert(!pace.is_awaiting);
+        pace.is_awaiting = true;
+    }
+
     /// The step has an answer.
     pub fn end_step(pace: *Pace) void {
         std.debug.assert(pace.is_awaiting);
@@ -36,7 +42,10 @@ pub const Pace = struct {
         std.debug.assert(pace.is_awaiting);
         pace.is_awaiting = false;
         pace.tries += 1;
-        if (pace.tries == limits.publish_tries_max) return false;
+        if (pace.tries == limits.publish_tries_max) {
+            pace.tries = 0;
+            return false;
+        }
         pace.wait(limits.publish_wait_ms, now);
         return true;
     }

@@ -14,7 +14,8 @@ checks itself in two ways:
     and gives renewal windows. You start it first, as [`boulder_check.sh`](../test/boulder/boulder_check.sh) says.
 
 `zig build cloudflare-check` gives the proofs to Pebble through a stand-in for Cloudflare, which is ours. So it checks
-the aliases and the lookups against Pebble, and not Cloudflare's own behaviour.
+the aliases and the lookups against Pebble, and not Cloudflare's own behaviour. `zig build http-challenge-check` keeps
+the files of the proofs in MinIO, and a web server of ours redirects Pebble to them.
 
 ## Rules and tests
 
@@ -47,6 +48,8 @@ fails the test of each request that breaks a rule of its rows.
 | The proof of `http-01` and of `dns-01` is the one of the RFC | RFC 8555 §8.3, §8.4 | `authority.zig`, Pebble |
 | A token that is not base64url is refused | RFC 8555 §8.3 | `src/challenge/challenge_proof.zig` |
 | An alias of the proof's name is followed, and one of several TXT records can be the proof | RFC 8555 §8.4, RFC 1034 §3.6.2 | `dns_publisher_test.zig`, `cloudflare.zig` |
+| The file of a proof is looked for over HTTP on port 80, through redirects, and white space at its end does not count | RFC 8555 §8.3 | `http_publisher_test.zig`, `http_challenge.zig` |
+| No redirect is followed that Let's Encrypt refuses: 9 at most, with the status 301, 302, 307 or 308, to `http:` or `https:`, to the port 80 or 443, and to a public address | [Boulder's `va/http.go`](https://github.com/letsencrypt/boulder/blob/main/va/http.go) | `file_address.zig`, `public_address.zig`, `http_publisher_test.zig` |
 | A proof is taken away when the order ends | RFC 8555 §8.3, §8.4 | `renewals.zig`, `proof_removal_test.zig`, `copies.zig` |
 | The chain is read with other line ends and empty lines | RFC 7468 §2 | `conformance_test.zig` |
 | A chain with anything but certificates is refused | RFC 8555 §11.4 | `conformance_test.zig` |

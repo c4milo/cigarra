@@ -15,7 +15,8 @@ pub const Server = struct {
     crypto: stdx.crypto.Context,
     origin: colibri.http.uri.HttpsOrigin,
     addresses: []const Address,
-    trusted: []const colibri.tls.Anchor,
+    /// Null for a server with no HTTPS. Only the file of a proof comes from one.
+    trusted: ?[]const colibri.tls.Anchor,
     unix_seconds: u64,
     now_ns: u64,
 };
@@ -42,7 +43,7 @@ pub const Exchange = struct {
         try http.init(&.{
             .destination = .{ .addresses = server.addresses, .port = parts.port },
             .pool = .{
-                .tls = .{ .trust = .{ .web_pki = .{ .anchors = server.trusted, .server_name = parts.host } }, .crypto = server.crypto },
+                .tls = if (server.trusted) |anchors| .{ .trust = .{ .web_pki = .{ .anchors = anchors, .server_name = parts.host } }, .crypto = server.crypto } else null,
                 .authority = parts.authority,
                 // With HTTP/1.1, a connection that gives no answer in time ends with its request. The next
                 // request then opens a new one. With HTTP/2 a dead connection would stay.
