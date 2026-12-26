@@ -6,10 +6,11 @@
 const std = @import("std");
 const colibri = @import("colibri");
 const stdx = @import("stdx");
-const limits = @import("../limits.zig");
+const https_exchange = @import("../https_exchange.zig");
 const message = @import("../message.zig");
 
 const Address = colibri.client.Address;
+const Http = https_exchange.Http;
 
 /// Each slice must stay as long as the client.
 pub const Options = struct {
@@ -43,9 +44,6 @@ pub const InitError = Http.InitError || error{
     DirectoryUrlInvalid,
 };
 
-/// One connection is enough, because the library sends one request at a time.
-const Http = colibri.Client(.{ .quic = false, .tcp_connections = 1, .requests = 1, .connection_requests = 1 }, .hosted);
-
 /// It has about 400 KiB, too large for a stack, and stays in place while it lives. One is enough for all the
 /// renewers of an authority that take turns.
 pub const Client = struct {
@@ -55,46 +53,29 @@ pub const Client = struct {
     origin: []const u8,
     /// `user-agent`, `accept-language`, and `content-type` for a body.
     headers: [3]colibri.http.Field,
-    port: u16,
-    state: enum { idle, sent, answered, lost },
-    // `send` sets the rest.
-    id: colibri.client.RequestId,
-    deadline_ns: u64,
-    request: colibri.client.Request,
-    response: colibri.client.Response,
+    exchange: https_exchange.Exchange,
     answer: message.Response,
-    response_headers: [limits.response_header_bytes_max]u8,
-    response_body: [limits.response_bytes_max]u8,
 
     pub const HttpClient = Http;
 
     pub fn init(client: *Client, options: *const Options) InitError!void {
         const url = options.directory_url;
         _ = message.read_url(url) catch return error.DirectoryUrlInvalid;
-        const origin = origin_of(url);
-        const parts = colibri.http.uri.https_origin(origin) orelse return error.DirectoryUrlInvalid;
-        client.origin = origin;
-        client.port = parts.port;
+        client.origin = origin_of(url);
         client.headers = .{
             .{ .name = "user-agent", .value = options.user_agent },
             // The library shows what the authority writes as ASCII, so it asks for English (RFC 8555 §6.1).
             .{ .name = "accept-language", .value = "en" },
             .{ .name = "content-type", .value = message.content_type },
         };
-        client.state = .idle;
-        try client.http.init(&.{
-            .destination = .{ .addresses = options.addresses, .port = parts.port },
-            .pool = .{
-                .tls = .{ .trust = .{ .web_pki = .{ .anchors = options.trusted, .server_name = parts.host } }, .crypto = options.crypto },
-                .authority = parts.authority,
-                // With HTTP/1.1, a connection that gives no answer in time ends with its request. The next
-                // request then opens a new one. With HTTP/2 a dead connection would stay.
-                .protocols = .{ .h2 = false, .h3 = false },
-                .timeouts = .{ .drop_ns = 0 },
-                .cpu_features = options.crypto.features,
-            },
-            .now = .{ .unix_seconds = options.unix_seconds, .monotonic_ns = options.now_ns },
-        }, client);
+        try client.exchange.init(&client.http, &.{
+            .crypto = options.crypto,
+            .origin = colibri.http.uri.https_origin(client.origin) orelse return error.DirectoryUrlInvalid,
+            .addresses = options.addresses,
+            .trusted = options.trusted,
+            .unix_seconds = options.unix_seconds,
+            .now_ns = options.now_ns,
+        });
     }
 
     /// Ends the client. The program calls it after `http.stopped()`.
@@ -105,48 +86,28 @@ pub const Client = struct {
 
     /// Gives the client new addresses, each with port 0, for its next connection. They stay the program's.
     pub fn set_addresses(client: *Client, addresses: []const Address) void {
-        client.http.set_destination(&.{ .addresses = addresses, .port = client.port });
+        client.exchange.set_addresses(addresses);
     }
 
     /// Sends a request. Its URL and its body stay in place until `take_answer` gives an answer, as those of a
     /// renewer do. The program turns `http` next.
     pub fn send(client: *Client, request: *const message.Request, now_ns: u64) void {
-        std.debug.assert(client.state == .idle);
-        client.state = if (client.start(request)) .sent else .lost;
-        client.deadline_ns = now_ns +| limits.answer_wait_ns_max;
-    }
-
-    /// False for a request that cannot leave.
-    fn start(client: *Client, request: *const message.Request) bool {
-        client.request = .{
+        const path = path_in(client.origin, request.url);
+        client.exchange.send(if (path) |known| .{
             .method = @tagName(request.method),
-            .path = path_in(client.origin, request.url) orelse return false,
+            .path = known,
             .headers = client.headers[0..if (request.method == .POST) 3 else 2],
             .body = request.body,
-        };
-        client.response = .{ .headers = .{ .buffer = &client.response_headers }, .body = &client.response_body };
-        client.id = client.http.request(&client.request, &client.response) catch return false;
-        return true;
+        } else null, now_ns);
     }
 
     /// What came of the request, once it ended. The program calls it after each turn of its loop, and at
     /// `wake_time` too.
     pub fn take_answer(client: *Client, now_ns: u64) ?Answer {
-        switch (client.state) {
-            .idle => return null,
-            .sent => {
-                if (now_ns < client.deadline_ns) return null;
-                client.cancel(now_ns);
-                return .lost;
-            },
-            .lost => {
-                client.state = .idle;
-                return .lost;
-            },
-            .answered => {
-                client.state = .idle;
-                if (client.response.result != .response) return .lost;
-                client.answer = answer_of(&client.response);
+        switch (client.exchange.take(now_ns) orelse return null) {
+            .lost, .too_large => return .lost,
+            .response => |response| {
+                client.answer = answer_of(response);
                 return .{ .received = &client.answer };
             },
         }
@@ -155,24 +116,12 @@ pub const Client = struct {
     /// When the program calls `take_answer` at the latest: at once for an answer that is there. Null when no
     /// request runs.
     pub fn wake_time(client: *const Client) ?u64 {
-        return switch (client.state) {
-            .idle => null,
-            .sent => client.deadline_ns,
-            .answered, .lost => 0,
-        };
+        return client.exchange.wake_time();
     }
 
     /// Forgets the request, for a program that ends its renewer.
     pub fn cancel(client: *Client, now_ns: u64) void {
-        // The clock of `http` can be later than the one of the program's last turn.
-        if (client.state == .sent) client.http.cancel(client.id, @max(now_ns, client.http.latest_ns));
-        client.state = .idle;
-    }
-
-    /// colibri calls it when the request ended.
-    pub fn on_finished(client: *Client, _: *Http, finished: colibri.client.Finished) void {
-        std.debug.assert(client.state == .sent and client.id == finished.id);
-        client.state = .answered;
+        client.exchange.cancel(now_ns);
     }
 };
 

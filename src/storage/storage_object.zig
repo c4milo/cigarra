@@ -1,4 +1,4 @@
-//! The objects that hold the certificates in an object storage. The program does each read and each write.
+//! The objects that hold the certificates in an object storage. `Client` reads and writes them, or the program does.
 //!
 //! Each authority has a folder, and each name has one in it, so a certificate for tests is never where a program
 //! looks for a real one:
@@ -13,6 +13,13 @@ const message = @import("../message.zig");
 const name_module = @import("../name.zig");
 const Text = @import("../text.zig").Text;
 const sealed_key = @import("sealed_key.zig");
+const storage_client = @import("storage_client.zig");
+
+/// Reads and writes the objects over HTTPS.
+pub const Client = storage_client.Client;
+pub const ClientOptions = storage_client.Options;
+pub const Answer = storage_client.Answer;
+pub const Failure = storage_client.Failure;
 
 pub const Path = Text(limits.object_path_bytes_max);
 /// What the storage calls the state of an object, such as S3's `ETag`.
@@ -124,4 +131,8 @@ test "a directory whose host is no folder is refused" {
     for ([_][]const u8{ "", "http://ca.test/", "https:///x", "https://../x", "https://a b/", "https://a@b/", "https://" ++ "a" ** 254 }) |url| {
         try std.testing.expect(!is_directory_url(url));
     }
+}
+
+test {
+    _ = storage_client;
 }

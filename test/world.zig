@@ -15,12 +15,11 @@ pub const start = 1_800_000_000_000;
 pub const name = "*.us.example.test";
 pub const storage_key: cigarra.StorageKey = @splat(1);
 const account_storage_key: cigarra.StorageKey = @splat(2);
-const directory_url = authority_module.base ++ "/directory";
+pub const directory_url = authority_module.base ++ "/directory";
 
 /// The answer to a step, on its way back to the copy.
 const Answer = union(enum) {
-    read: storage_module.ReadAnswer,
-    write: storage_module.WriteAnswer,
+    storage: cigarra.storage.Answer,
     response: ?cigarra.message.Response,
     published: bool,
     removed,
@@ -125,8 +124,8 @@ pub const World = struct {
 
     fn do(world: *World, step: cigarra.renewer.Step) !Answer {
         switch (step) {
-            .read => |path| return .{ .read = try world.storage.read(path) },
-            .write => |write| return .{ .write = try world.storage.write(&write) },
+            .read => |path| return .{ .storage = try world.storage.read(path) },
+            .write => |write| return .{ .storage = try world.storage.write(&write) },
             .send => |request| return .{ .response = try world.authority.handle(&request) },
             .publish => |proof| {
                 if (!world.proof_appears) return .{ .published = false };
@@ -144,12 +143,10 @@ pub const World = struct {
 
     fn hear(renewer: *Renewer, answer: *const Answer, now: Time) void {
         switch (answer.*) {
-            .read => |read| switch (read) {
+            .storage => |came| switch (came) {
                 .found => |found| renewer.found(found.body, found.version, now),
                 .absent => renewer.absent(now),
                 .unread => renewer.unread(now),
-            },
-            .write => |write| switch (write) {
                 .written => |version| renewer.written(version, now),
                 .refused => renewer.refused(now),
                 .unwritten => renewer.unwritten(now),

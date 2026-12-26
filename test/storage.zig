@@ -2,6 +2,7 @@
 const std = @import("std");
 const cigarra = @import("cigarra");
 
+const Answer = cigarra.storage.Answer;
 const Write = cigarra.storage.Write;
 
 /// What goes wrong with one read or one write.
@@ -14,10 +15,6 @@ pub const Fault = enum {
     late,
 };
 
-pub const Found = struct { body: []const u8, version: []const u8 };
-pub const ReadAnswer = union(enum) { found: Found, absent, unread };
-pub const WriteAnswer = union(enum) { written: []const u8, refused, unwritten };
-
 pub const Storage = struct {
     arena: std.mem.Allocator,
     objects: std.StringHashMapUnmanaged([]const u8) = .empty,
@@ -27,15 +24,15 @@ pub const Storage = struct {
     handled: usize = 0,
     late_write: ?Write = null,
 
-    pub fn read(storage: *Storage, path: []const u8) !ReadAnswer {
+    pub fn read(storage: *Storage, path: []const u8) !Answer {
         const fault = storage.next_fault();
         defer storage.do_late_write();
-        if (fault != null or storage.is_down) return .unread;
+        if (fault != null or storage.is_down) return .{ .unread = .{} };
         const body = storage.objects.get(path) orelse return .absent;
         return .{ .found = .{ .body = body, .version = try storage.version_of(body) } };
     }
 
-    pub fn write(storage: *Storage, wanted: *const Write) !WriteAnswer {
+    pub fn write(storage: *Storage, wanted: *const Write) !Answer {
         const arena = storage.arena;
         const kept: Write = .{
             .path = try arena.dupe(u8, wanted.path),
@@ -47,7 +44,7 @@ pub const Storage = struct {
         };
         const fault = storage.next_fault();
         storage.do_late_write();
-        if (storage.is_down) return .unwritten;
+        if (storage.is_down) return .{ .unwritten = .{} };
         const kind = fault orelse {
             return if (try storage.apply(&kept)) .{ .written = try storage.version_of(kept.body) } else .refused;
         };
@@ -56,7 +53,7 @@ pub const Storage = struct {
             .answer_lost => _ = try storage.apply(&kept),
             .late => storage.late_write = kept,
         }
-        return .unwritten;
+        return .{ .unwritten = .{} };
     }
 
     fn do_late_write(storage: *Storage) void {
