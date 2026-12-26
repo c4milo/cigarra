@@ -34,9 +34,13 @@ cigarra is an ACME client library in Zig 0.16. It is a general product: it names
   `http_challenge`, `issuance`, `ledger`, `order`, `reader`, `renewal`, `renewer`, `storage`.
 - A function and a `test` block have a cognitive complexity of 15 or less. Split it, and never raise the limit.
 - A hand-written file has 500 lines or fewer.
+- Use the standard term. Before you name a thing, look up its term in the RFC, PostgreSQL, nginx or the operating
+  system: `idle_timeout_ns`, and not `silence_ns`. Make up a word only when no term exists. The lint rule
+  `standard-terms` refuses the words that it knows, and a review asks about each new name.
+- An error reads as those of common products do: "Unexpected argument: x".
 - A name says what the thing is, and does not repeat the module that it is read through.
 - Each rule of a specification has its section in a comment.
-- Prose is Simplified Technical English: short sentences, the active voice, no metaphor.
+- The prose of documents and comments is Simplified Technical English: short sentences, the active voice, no metaphor.
 - A commit message is a Conventional Commit, with a subject of 72 columns or fewer and a body of 100 words or fewer that
   says why. It names no AI tool.
 - Run `zig build test` before each commit. Run `zig build pebble-check step-ca-check` too when you change what a request
