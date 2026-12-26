@@ -17,6 +17,7 @@ test {
     _ = storage_module;
     _ = @import("renewal_conformance_test.zig");
     _ = @import("reader_test.zig");
+    _ = @import("proof_removal_test.zig");
 }
 
 test "a certificate is renewed for a year with nobody's help" {
@@ -39,7 +40,7 @@ test "a certificate is renewed for a year with nobody's help" {
     try testing.expectEqual(1, world.authority.accounts.items.len);
     // Each order but the first one names the certificate that it replaces, so it counts against no limit.
     for (world.authority.orders.items[1..]) |order| try testing.expect(order.replaces != null);
-    try testing.expectEqual(0, world.authority.published.count());
+    try testing.expectEqual(0, world.proofs.count());
 }
 
 test "a certificate that the authority must revoke is renewed within a day" {

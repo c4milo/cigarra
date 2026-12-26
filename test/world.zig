@@ -22,7 +22,7 @@ const Answer = union(enum) {
     storage: cigarra.storage.Answer,
     response: ?cigarra.message.Response,
     published: bool,
-    removed,
+    removed: bool,
 };
 
 pub const Copy = struct {
@@ -47,6 +47,10 @@ pub const World = struct {
     /// The program publishes a wrong proof, or finds none when it looks its own up.
     is_careless: bool = false,
     proof_appears: bool = true,
+    /// The provider of the DNS takes no proof away.
+    proofs_stay: bool = false,
+    /// The proofs that are published, by their content. One place can hold several, as in the DNS.
+    proofs: std.StringHashMapUnmanaged(void) = .empty,
 
     pub fn init(world: *World, seed: u64) !void {
         world.* = .{ .arena_state = .init(testing.allocator) };
@@ -129,13 +133,19 @@ pub const World = struct {
             .send => |request| return .{ .response = try world.authority.handle(&request) },
             .publish => |proof| {
                 if (!world.proof_appears) return .{ .published = false };
+                try world.proofs.put(world.arena(), try world.arena().dupe(u8, proof.content.slice()), {});
                 const content = if (world.is_careless) "wrong" else proof.content.slice();
                 try world.authority.published.put(world.arena(), try world.arena().dupe(u8, proof.place.slice()), try world.arena().dupe(u8, content));
                 return .{ .published = true };
             },
             .remove => |proof| {
-                _ = world.authority.published.remove(proof.place.slice());
-                return .removed;
+                if (world.proofs_stay) return .{ .removed = false };
+                const is_there = world.authority.published.get(proof.place.slice());
+                if (is_there) |content| if (world.is_careless or std.mem.eql(u8, content, proof.content.slice())) {
+                    _ = world.authority.published.remove(proof.place.slice());
+                };
+                _ = world.proofs.remove(proof.content.slice());
+                return .{ .removed = true };
             },
             .wait, .rest => unreachable, // They have no answer.
         }
@@ -153,7 +163,7 @@ pub const World = struct {
             },
             .response => |response| if (response) |*got| renewer.received(got, now) else renewer.lost(now),
             .published => |is_there| if (is_there) renewer.published() else renewer.unpublished(),
-            .removed => renewer.removed(),
+            .removed => |is_gone| if (is_gone) renewer.removed() else renewer.not_removed(now),
         }
     }
 

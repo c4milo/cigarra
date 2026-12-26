@@ -155,12 +155,7 @@ fn check_ledger(renewer: *Renewer, body: []const u8, version: storage_object.Ver
         renewer.state = .ledger_write;
         return;
     }
-    leave_to_another(renewer);
-}
-
-/// Another copy works on the certificate now. It may use the proof too, so the proof stays.
-fn leave_to_another(renewer: *Renewer) void {
-    renewer.proof = null;
+    // Another copy works on the certificate now.
     renewer.read_ledger();
 }
 
@@ -205,7 +200,7 @@ pub fn absent(renewer: *Renewer, now: Time) void {
         .account_read => make_account(renewer),
         .ledger_check => if (renewer.ledger_version == null) {
             renewer.state = .ledger_write;
-        } else leave_to_another(renewer),
+        } else renewer.read_ledger(),
         .certificate_check => renewer.state = .certificate_write,
         .current_read => write_current(renewer, null),
         else => unreachable, // No other state reads.

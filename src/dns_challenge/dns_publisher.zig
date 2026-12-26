@@ -34,7 +34,7 @@ pub const Step = union(enum) {
     wait: Time,
     /// Each name server that answers shows the proof, or it is taken away.
     done,
-    /// The proof did not appear, or it stays. One that stays does no harm.
+    /// The proof did not appear, or it may still be there. Tell the renewer, and it asks again later.
     failed: Failure,
 };
 
@@ -65,8 +65,10 @@ pub const Failure = enum {
     /// The DNS provider gave no clear answer.
     provider_unwell,
     /// The provider took the record, and a name server of the zone does not show it. The record is at another
-    /// provider than the zone, or the name has more than about 30 old proofs. A crash can leave one.
+    /// provider than the zone, or the name has more than about 30 old proofs.
     not_visible,
+    /// The proof is a file: the program proved the name on its web server before. Take the file away there.
+    not_a_record,
 };
 
 pub const Publisher = struct {
@@ -114,8 +116,8 @@ pub const Publisher = struct {
     }
 
     fn start(publisher: *Publisher, proof: *const challenge_proof.Proof, purpose: Change.Kind) void {
-        std.debug.assert(proof.kind == .dns_01);
         publisher.* = .{ .options = publisher.options, .purpose = purpose, .state = .alias, .content = proof.content };
+        if (proof.kind != .dns_01) return publisher.fail(.not_a_record);
         const name = cocuyo.Name.parse(proof.place.slice()) catch return publisher.fail(.alias_unusable);
         publisher.take_name(&name);
     }

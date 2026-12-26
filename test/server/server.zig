@@ -290,6 +290,26 @@ pub const World = struct {
         std.debug.print("{s}: a wrong proof is refused\n", .{world.server.name});
     }
 
+    /// Stops the program when its proof is published, and starts it again with nothing but the storage.
+    pub fn crash_with_proof(world: *World, wanted: *const Wanted) !void {
+        try world.connect(world.server.directory_url);
+        try world.start_renewer(wanted);
+        for (0..passes_max) |_| {
+            const step = world.renewer.next(world.now());
+            if (step == .rest) return error.NothingPublished;
+            try world.do_step(&step, false);
+            if (step == .publish) break;
+        } else return error.TooManySteps;
+        world.renewer.deinit();
+        try world.start_renewer(wanted);
+        defer world.renewer.deinit();
+        // The claim of the run that crashed.
+        world.skipped_ms = cigarra.limits.claim_ms + cigarra.time.minute_ms;
+        _ = try world.get_certificate(wanted.name, 1);
+        try world.disconnect();
+        std.debug.print("{s}: {s} after a crash with a proof published\n", .{ world.server.name, wanted.name });
+    }
+
     pub fn start_renewer(world: *World, wanted: *const Wanted) !void {
         try world.renewer.init(&.{
             .crypto = &world.crypto,
@@ -306,16 +326,24 @@ pub const World = struct {
 
     /// Does what the renewer asks, until it rests.
     pub fn run_renewer(world: *World, is_careless: bool) !cigarra.renewer.Rest {
-        for (0..passes_max) |_| switch (world.renewer.next(world.now())) {
-            .rest => |rest| return rest,
+        for (0..passes_max) |_| {
+            const step = world.renewer.next(world.now());
+            if (step == .rest) return step.rest;
+            try world.do_step(&step, is_careless);
+        }
+        return error.TooManySteps;
+    }
+
+    fn do_step(world: *World, step: *const cigarra.renewer.Step, is_careless: bool) !void {
+        switch (step.*) {
+            .rest => unreachable, // The caller ends there.
             .wait => |until| while (world.now() < until) try world.pass(),
-            .send => |request| try world.do_send(&request),
+            .send => |*request| try world.do_send(request),
             .publish => |proof| try world.do_publish(proof, if (is_careless) "wrong" else proof.content.slice()),
             .remove => |proof| try world.do_remove(proof),
             .read => |path| try world.do_read(path),
-            .write => |object| try world.do_write(&object),
-        };
-        return error.TooManySteps;
+            .write => |*object| try world.do_write(object),
+        }
     }
 
     fn do_publish(world: *World, proof: *const cigarra.challenge.Proof, content: []const u8) !void {

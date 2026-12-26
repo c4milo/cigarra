@@ -65,9 +65,11 @@ pub const Step = union(enum) {
     send: message.Request,
     /// Publish the proof, and look it up as the authority will. Answer with `published` only when it is there,
     /// and with `unpublished` when it does not appear: a failed validation counts against a limit, and a lookup
-    /// does not.
+    /// does not. After a crash, the same proof may be there already.
     publish: *const challenge_proof.Proof,
-    /// Take the proof away, and answer with `removed`. A proof that stays does no harm.
+    /// Take the proof away. Answer with `removed`, also when it was not there, and with `not_removed` when it may
+    /// still be there: the renewer then asks again later. It can be a proof of an earlier run that crashed, and of the
+    /// other kind when the program had another challenge then.
     remove: *const challenge_proof.Proof,
     /// Call `next` again at this time.
     wait: Time,
@@ -149,7 +151,7 @@ pub const State = enum {
 };
 
 /// What a write of the ledger was for.
-pub const Purpose = enum { plan, attempt, save_order, save_key, finish, fail };
+pub const Purpose = enum { plan, attempt, save_order, save_proof, remove_proof, save_key, finish, fail };
 
 pub const Renewer = struct {
     options: Options,
@@ -176,7 +178,7 @@ pub const Renewer = struct {
 
     issuance: Issuance = undefined,
     is_issuing: bool = false,
-    /// The proof that this renewer published and did not take away.
+    /// The proof that this renewer published, or takes away now.
     proof: ?challenge_proof.Proof = null,
 
     rest: Rest = .{ .until = 0 },
@@ -296,9 +298,12 @@ pub const Renewer = struct {
 
     pub fn removed(renewer: *Renewer) void {
         renewer.answered();
-        std.debug.assert(renewer.state == .removing);
-        renewer.proof = null;
-        renewer.read_ledger();
+        renewer_work.removed(renewer);
+    }
+
+    pub fn not_removed(renewer: *Renewer, now: Time) void {
+        renewer.answered();
+        renewer_work.not_removed(renewer, now);
     }
 
     pub fn report(renewer: *const Renewer, now: Time) Report {

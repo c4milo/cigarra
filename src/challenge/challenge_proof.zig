@@ -40,31 +40,45 @@ const record_prefix = "_acme-challenge.";
 const path_prefix = "/.well-known/acme-challenge/";
 const thumbprint_bytes = @typeInfo(envelope.Thumbprint).array.len;
 
+pub const Content = Text(limits.token_bytes_max + 1 + thumbprint_bytes);
+
 /// What the program must publish before the authority looks.
 pub const Proof = struct {
     kind: Kind,
     /// `_acme-challenge.<name>` for a TXT record, and `/.well-known/acme-challenge/<token>` for a file.
     place: Text(record_prefix.len + limits.name_bytes_max + path_prefix.len),
     /// The text of the record, or the content of the file.
-    content: Text(limits.token_bytes_max + 1 + thumbprint_bytes),
+    content: Content,
 
     /// `name` is the name of the certificate. The record of a wildcard is the one of the name below it
     /// (RFC 8555 §8.4), so `*.example.com` and `example.com` share one.
     pub fn init(crypto: *const stdx.crypto.Context, key: *const message.Key, kind: Kind, name: []const u8, token: *const Token) Proof {
-        var proof: Proof = .{ .kind = kind, .place = .{}, .content = .{} };
         const thumbprint = envelope.thumbprint(crypto, key);
-        join(&proof.content, &.{ token.slice(), ".", &thumbprint });
-        switch (kind) {
-            .http_01 => join(&proof.place, &.{ path_prefix, token.slice() }),
-            .dns_01 => {
-                const digest = envelope.digest_text(crypto, proof.content.slice());
-                join(&proof.content, &.{&digest});
-                join(&proof.place, &.{ record_prefix, name_module.base_name(name) });
-            },
+        var content: Content = .{};
+        join(&content, &.{ token.slice(), ".", &thumbprint });
+        if (kind == .dns_01) join(&content, &.{&envelope.digest_text(crypto, content.slice())});
+        return .of_content(name, &content);
+    }
+
+    /// The proof of a name that has this content, which `is_content` took. Only the content of a file has a dot.
+    pub fn of_content(name: []const u8, content: *const Content) Proof {
+        std.debug.assert(is_content(content.slice()));
+        const dot = std.mem.indexOfScalar(u8, content.slice(), '.');
+        var proof: Proof = .{ .kind = if (dot == null) .dns_01 else .http_01, .place = .{}, .content = content.* };
+        switch (proof.kind) {
+            .http_01 => join(&proof.place, &.{ path_prefix, content.slice()[0..dot.?] }),
+            .dns_01 => join(&proof.place, &.{ record_prefix, name_module.base_name(name) }),
         }
         return proof;
     }
 };
+
+/// Whether a proof can have the content: a digest, or a token and a thumbprint. The token of a file becomes a part
+/// of its path (RFC 8555 §8.3, §8.4).
+pub fn is_content(text: []const u8) bool {
+    const dot = std.mem.indexOfScalar(u8, text, '.') orelse return message.is_base64url(text);
+    return dot <= limits.token_bytes_max and message.is_base64url_pair(text);
+}
 
 /// Each part has a bound, and their sum fits.
 fn join(text: anytype, parts: []const []const u8) void {
@@ -83,4 +97,20 @@ test "a token that could leave its folder is refused" {
         try std.testing.expectError(error.NotAToken, read_token(text));
     }
     try std.testing.expectEqualStrings("LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0", (try read_token("LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0")).slice());
+}
+
+test "a proof comes back from its content" {
+    const token = "LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0";
+    const file: Proof = .of_content("a.test", &try .from(token ++ ".thumbprint"));
+    try std.testing.expectEqual(.http_01, file.kind);
+    try std.testing.expectEqualStrings(path_prefix ++ token, file.place.slice());
+    const record: Proof = .of_content("*.a.test", &try .from("digest"));
+    try std.testing.expectEqual(.dns_01, record.kind);
+    try std.testing.expectEqualStrings("_acme-challenge.a.test", record.place.slice());
+}
+
+test "a content that could name another file is refused" {
+    for ([_][]const u8{ "", ".", "a.", ".a", "../a.b", "a/b.c", "a.b.c", "a b", "a" ** (limits.token_bytes_max + 1) ++ ".b" }) |text| {
+        try std.testing.expect(!is_content(text));
+    }
 }

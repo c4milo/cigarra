@@ -12,6 +12,7 @@ const Time = @import("../time.zig").Time;
 const Certificate = @import("../certificate/certificate_chain.zig").Certificate;
 const Reason = @import("../issuance/issuance.zig").Reason;
 const Refusal = @import("../issuance/issuance.zig").Refusal;
+const challenge_proof = @import("../challenge/challenge_proof.zig");
 const renewal_plan = @import("../renewal/renewal_plan.zig");
 const SealedKey = @import("../storage/sealed_key.zig").SealedKey;
 const stored_record = @import("../storage/stored_record.zig");
@@ -43,6 +44,12 @@ pub const Ledger = struct {
     key: SealedKey = .{},
     /// The authority did not take the current certificate as the one to replace, so the next order names none.
     is_replaces_refused: bool = false,
+    /// The proofs that a copy published, or was about to, and that no copy has taken away yet. Each one is here before
+    /// it is published, so the next run of a program that crashed finds it. It is the content alone: the place comes
+    /// from the name of the certificate.
+    proofs: stored_record.Texts(limits.proofs_max, challenge_proof.Content) = .{},
+    /// When to try again to take them away, after a try that failed.
+    remove_proofs_at: ?Time = null,
 
     /// The failures since the last certificate, and when the next attempt may start.
     failures: u32 = 0,
@@ -63,6 +70,7 @@ pub const Ledger = struct {
         if (ledger.has_order() and ledger.orders.len == 0) return false;
         if (!ledger.key.is_empty() and !ledger.has_order()) return false;
         if (ledger.not_before > ledger.not_after or (ledger.current orelse 0) > ledger.number) return false;
+        for (ledger.proofs.slice()) |*content| if (!challenge_proof.is_content(content.slice())) return false;
         // It becomes a part of a URL.
         return ledger.certificate_id.is_empty() or is_certificate_id(ledger.certificate_id.slice());
     }
@@ -115,6 +123,29 @@ pub const Ledger = struct {
         ledger.claim(now);
     }
 
+    /// Notes a proof before it is published.
+    pub fn save_proof(ledger: *Ledger, content: *const challenge_proof.Content, now: Time) void {
+        std.debug.assert(ledger.has_order() and !ledger.has_proof(content));
+        ledger.proofs.add(content.*);
+        ledger.claim(now);
+    }
+
+    pub fn has_proof(ledger: *const Ledger, content: *const challenge_proof.Content) bool {
+        return ledger.proofs.index_of(content.slice()) != null;
+    }
+
+    pub fn forget_proof(ledger: *Ledger, content: *const challenge_proof.Content) void {
+        if (ledger.proofs.index_of(content.slice())) |index| ledger.proofs.remove(index);
+        ledger.remove_proofs_at = null;
+    }
+
+    /// Notes a proof that could not be taken away. It goes behind the others, so it does not keep them there.
+    pub fn keep_proof(ledger: *Ledger, content: *const challenge_proof.Content, now: Time) void {
+        ledger.forget_proof(content);
+        ledger.proofs.add(content.*);
+        ledger.remove_proofs_at = now + limits.removal_wait_ms;
+    }
+
     pub fn finish(ledger: *Ledger, new: *const Certificate) void {
         ledger.end_order();
         ledger.is_replaces_refused = false;
@@ -159,8 +190,7 @@ pub const Ledger = struct {
 
 /// `<key identifier>.<serial number>`, each in base64url (RFC 9773 §4.1).
 fn is_certificate_id(text: []const u8) bool {
-    const dot = std.mem.indexOfScalar(u8, text, '.') orelse return false;
-    return message.is_base64url(text[0..dot]) and message.is_base64url(text[dot + 1 ..]);
+    return message.is_base64url_pair(text);
 }
 
 /// What a copy of the program does next about the certificate.
@@ -173,6 +203,8 @@ pub const Work = union(enum) {
     order,
     /// Go on with the order that is open.
     go_on,
+    /// Take away the first of the proofs. Their orders ended.
+    remove_proof,
     /// The ledger holds times that have not come, so the clock of this copy or of another one is wrong. Nobody
     /// can then count what is in a period, and an order could pass a limit.
     clock_wrong,
@@ -180,6 +212,16 @@ pub const Work = union(enum) {
 
 pub fn decide(ledger: *const Ledger, holder: *const Holder, now: Time) Work {
     if (claim_of_another(ledger, holder, now)) |until| return .{ .rest = until };
+    // The authority may still look for the proof of an order that is open.
+    if (ledger.proofs.len == 0 or ledger.has_order()) return decide_order(ledger, now);
+    const at = ledger.remove_proofs_at orelse return .remove_proof;
+    if (now >= at or is_too_late(at, now, limits.removal_wait_ms)) return .remove_proof;
+    // A proof that stays must not stop a renewal.
+    const work = decide_order(ledger, now);
+    return if (work == .rest) .{ .rest = @min(work.rest, at) } else work;
+}
+
+fn decide_order(ledger: *const Ledger, now: Time) Work {
     if (ledger.retry_at) |at| if (now < at and !is_too_late(at, now, limits.retry_wait_ms_max)) return .{ .rest = at };
     if (ledger.has_order()) return .go_on;
     if (ledger.current == null) return order_when_allowed(ledger, now);
