@@ -66,9 +66,10 @@ fn take_account(issuance: *Issuance, response: *const message.Response) AnswerEr
     issuance.state = .account_saving;
 }
 
-/// The URL of what a request made. The program saves it, and then takes it back only when it is of this authority.
+/// The URL of what a request made. A relative one is on the host that answered (RFC 9110 §10.2.2). The program saves
+/// it, and then takes it back only when it is of this authority.
 fn read_location(issuance: *const Issuance, response: *const message.Response) AnswerError!message.Url {
-    const url = try message.read_url(response.location orelse return error.LocationMissing);
+    const url = try message.read_location(response.location orelse return error.LocationMissing, issuance.request_url());
     return if (issuance.options.directory.has_host_of(url.slice())) url else error.NotAUrl;
 }
 

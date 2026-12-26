@@ -21,7 +21,8 @@ pub const Options = struct {
     addresses: []const Address,
     /// The certificate authorities that the program trusts for HTTPS, such as those of its system.
     trusted: []const colibri.tls.Anchor,
-    /// The name and the version of the program, such as `example/1.0` (RFC 8555 §6.1).
+    /// The name and the version of the program, and those of cigarra and of colibri if it can tell them, such as
+    /// `example/1.0 cigarra/0.1.0 colibri/0.30.0` (RFC 8555 §6.1).
     user_agent: []const u8,
     /// The wall clock, for the dates of the authority's certificate.
     unix_seconds: u64,
@@ -52,8 +53,8 @@ pub const Client = struct {
     http: Http,
     /// The start of each URL that a request may have.
     origin: []const u8,
-    /// `user-agent`, and `content-type` for a body.
-    headers: [2]colibri.http.Field,
+    /// `user-agent`, `accept-language`, and `content-type` for a body.
+    headers: [3]colibri.http.Field,
     port: u16,
     state: enum { idle, sent, answered, lost },
     // `send` sets the rest.
@@ -76,6 +77,8 @@ pub const Client = struct {
         client.port = parts.port;
         client.headers = .{
             .{ .name = "user-agent", .value = options.user_agent },
+            // The library shows what the authority writes as ASCII, so it asks for English (RFC 8555 §6.1).
+            .{ .name = "accept-language", .value = "en" },
             .{ .name = "content-type", .value = message.content_type },
         };
         client.state = .idle;
@@ -118,7 +121,7 @@ pub const Client = struct {
         client.request = .{
             .method = @tagName(request.method),
             .path = path_in(client.origin, request.url) orelse return false,
-            .headers = client.headers[0..if (request.method == .POST) 2 else 1],
+            .headers = client.headers[0..if (request.method == .POST) 3 else 2],
             .body = request.body,
         };
         client.response = .{ .headers = .{ .buffer = &client.response_headers }, .body = &client.response_body };

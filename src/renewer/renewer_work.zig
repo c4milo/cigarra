@@ -46,6 +46,8 @@ pub fn take_directory(renewer: *Renewer, response: *const message.Response, now:
 /// Asks the authority when to renew.
 pub fn ask(renewer: *Renewer, now: Time) void {
     const certificate = renewer.ledger.certificate().?;
+    // The window of a certificate that ended says nothing, so nobody asks for it (RFC 9773 §4.3).
+    if (now >= certificate.not_after) return make_plan(renewer, null, now);
     if (renewal_plan.write_url(&renewer.url, &renewer.directory.?, &certificate) == null) return make_plan(renewer, null, now);
     renewer.state = .renewal_ask;
 }
@@ -55,6 +57,10 @@ pub fn make_plan(renewer: *Renewer, answer: ?*const message.Response, now: Time)
     const crypto = renewer.options.crypto;
     const certificate = renewer.ledger.certificate().?;
     const plan = renewal_plan.make(&certificate, answer, renewer.ledger.plan(), crypto.random.int(u64), now, crypto.features);
+    // An answer that failed moves no time, so the page about that time stays too.
+    if (answer) |response| if (response.is_success()) {
+        renewer.explanation = renewal_plan.read_explanation(response, crypto.features);
+    };
     var changed = renewer.ledger.next(&renewer.holder);
     changed.renew_at = plan.renew_at;
     changed.ask_at = plan.ask_at;
@@ -146,14 +152,17 @@ fn save_key(renewer: *Renewer, key: *const message.Key, now: Time) void {
 
 /// The certificate is in the storage, and `current` names it.
 pub fn finish(renewer: *Renewer) void {
+    renewer.explanation = .{};
     var changed = renewer.ledger.next(&renewer.holder);
     changed.finish(&renewer.issuance.certificate);
     renewer_storage.write_ledger(renewer, &changed, .finish);
 }
 
 fn fail(renewer: *Renewer, refusal: *const issuance_module.Refusal, now: Time) void {
-    // The authority may have lost the account. The same key makes it again.
-    if (refusal.reason == .account_refused) renewer.account.?.url = .{};
+    // The authority may have lost the account. The same key makes it again, unless that needs an external one.
+    if (refusal.reason == .account_refused and !renewer.directory.?.needs_external_account) renewer.account.?.url = .{};
+    // The directory says what the authority takes, so the next attempt begins with a new copy.
+    if (refusal.reason == .account_refused or refusal.reason == .request_refused) renewer.directory = null;
     var changed = renewer.ledger.next(&renewer.holder);
     changed.fail(refusal, now);
     renewer_storage.write_ledger(renewer, &changed, .fail);

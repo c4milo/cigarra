@@ -28,7 +28,7 @@ const Order = struct {
     /// When the authority looks for the proof, and when it signs. 0 before the program asked.
     looks_at: Time = 0,
     signs_at: Time = 0,
-    public_key: [64]u8 = undefined,
+    public_key: ?[64]u8 = null,
     chain: []const u8 = "",
 };
 
@@ -53,6 +53,15 @@ pub const Authority = struct {
     /// The `Retry-After` of each answer about an order.
     retry_after: ?[]const u8 = null,
     certificates_made: u32 = 0,
+    /// Whether the directory says where the renewal windows are, and the page that explains one.
+    has_windows: bool = true,
+    explanation_url: ?[]const u8 = null,
+    /// Whether the directory lists the profile of the program, and asks for an account that a person made.
+    has_profile: bool = true,
+    needs_external_account: bool = false,
+    /// How often the program asked for a window, and for the one of a certificate that had ended.
+    renewals_asked: usize = 0,
+    ended_asked: usize = 0,
     signed_at: std.ArrayList(Time) = .empty,
 
     requests: allowance.Bucket = .{ .rule = allowance.requests },
@@ -102,20 +111,32 @@ pub const Authority = struct {
     }
 
     pub fn directory(authority: *const Authority) !cigarra.authority.Directory {
-        return cigarra.authority.read(&directory_answer, authority.now, .target());
+        return cigarra.authority.read(&try authority.directory_answer(), authority.now, .target());
     }
 
-    const directory_answer: Response = .{ .status = 200, .body = "{\"x\":\"https://a.test\",\"newNonce\":\"" ++ base ++ "/nonce\",\"newAccount\":\"" ++ base ++ "/account\",\"newOrder\":\"" ++ base ++ "/order\",\"renewalInfo\":\"" ++ base ++ "/renewal\"}" };
+    fn directory_answer(authority: *const Authority) !Response {
+        return .{ .status = 200, .body = try std.fmt.allocPrint(authority.arena,
+            \\{{"x":"https://a.test","newNonce":"{s}/nonce","newAccount":"{s}/account","newOrder":"{s}/order"{s},
+            \\"meta":{{"externalAccountRequired":{},"profiles":{{{s}}}}}}}
+        , .{
+            base,                             base,
+            base,                             if (authority.has_windows) ",\"renewalInfo\":\"" ++ base ++ "/renewal\"" else "",
+            authority.needs_external_account, if (authority.has_profile) "\"tlsserver\":\"\"" else "",
+        }) };
+    }
 
     fn answer_get(authority: *Authority, path: []const u8) !Response {
-        if (std.mem.eql(u8, path, "/directory")) return directory_answer;
+        if (std.mem.eql(u8, path, "/directory")) return authority.directory_answer();
         const prefix = "/renewal/";
         if (!std.mem.startsWith(u8, path, prefix)) return error.UnknownUrl;
         const certificate = authority.certificates.get(path[prefix.len..]) orelse return authority.problem(404, "malformed", null);
+        authority.renewals_asked += 1;
+        if (authority.now >= certificate.began_at + lifetime_ms) authority.ended_asked += 1;
         const window_start = authority.window_start_of(certificate.began_at);
+        const explanation = if (authority.explanation_url) |url| try std.fmt.allocPrint(authority.arena, ",\"explanationURL\":\"{s}\"", .{url}) else "";
         return .{ .status = 200, .retry_after = "21600", .body = try std.fmt.allocPrint(authority.arena,
-            \\{{"suggestedWindow":{{"start":"{s}","end":"{s}"}}}}
-        , .{ try fake_certificate.rfc3339(authority.arena, window_start), try fake_certificate.rfc3339(authority.arena, window_start + 2 * cigarra.time.day_ms) }) };
+            \\{{"suggestedWindow":{{"start":"{s}","end":"{s}"}}{s}}}
+        , .{ try fake_certificate.rfc3339(authority.arena, window_start), try fake_certificate.rfc3339(authority.arena, window_start + 2 * cigarra.time.day_ms), explanation }) };
     }
 
     fn window_start_of(authority: *const Authority, began_at: Time) Time {
@@ -131,7 +152,7 @@ pub const Authority = struct {
         }
         if (request.method == .GET) return authority.answer_get(request.url[base.len..]);
         const signed = try signed_request.open(authority.arena, request, authority.accounts.items);
-        if (!authority.nonces.remove(signed.nonce)) return authority.problem(400, "badNonce", null);
+        if (!authority.nonces.remove(signed.nonce)) return error.NonceUsedOrUnknown;
         const path = request.url[base.len..];
         if (std.mem.eql(u8, path, "/account")) return authority.new_account(request, &signed);
         const account = signed.kid orelse return error.AccountWanted;
@@ -264,10 +285,21 @@ pub const Authority = struct {
         const order = &authority.orders.items[number];
         if (order.status != .ready) return authority.problem(403, "orderNotReady", null);
         const wanted = try std.json.parseFromSliceLeaky(struct { csr: []const u8 }, authority.arena, payload, .{});
-        order.public_key = (try fake_certificate.read_request(try signed_request.decode(authority.arena, wanted.csr), order.name)).*;
+        const public_key = try fake_certificate.read_request(try signed_request.decode(authority.arena, wanted.csr), order.name);
+        try authority.expect_new_key(order, public_key);
+        order.public_key = public_key.*;
         order.status = .processing;
         order.signs_at = authority.now + authority.sign_ms;
         return authority.show_order(200, number);
+    }
+
+    /// A certificate has a key of its own: not the one of an account (RFC 8555 §11.1), and not the one of another order.
+    fn expect_new_key(authority: *const Authority, order: *const Order, public_key: *const [64]u8) !void {
+        for (authority.accounts.items) |account| if (std.mem.eql(u8, account.point[1..], public_key)) return error.KeyOfAccount;
+        for (authority.orders.items) |*other| {
+            const other_key = other.public_key orelse continue;
+            if (other != order and std.mem.eql(u8, &other_key, public_key)) return error.KeyUsedBefore;
+        }
     }
 
     /// Does what the authority does by itself: looks for proofs, and signs.
@@ -306,7 +338,7 @@ pub const Authority = struct {
         authority.certificates_made += 1;
         order.chain = try fake_certificate.write_chain(authority.arena, &.{
             .name = order.name,
-            .public_key = &order.public_key,
+            .public_key = &order.public_key.?,
             .serial = authority.certificates_made,
             .not_before = authority.now - cigarra.time.hour_ms,
             .not_after = authority.now - cigarra.time.hour_ms + lifetime_ms,

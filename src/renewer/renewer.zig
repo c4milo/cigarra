@@ -118,6 +118,9 @@ pub const Report = struct {
     reason: ?issuance_module.Reason,
     /// What the renewer could not do when it last tried. The other fields are then as old as its last success.
     trouble: ?Trouble,
+    /// The page where the authority explains when it wants the renewal, such as one about an incident. Null when it
+    /// named none, or when another copy asked it last.
+    explanation_url: ?[]const u8,
     /// A person must look: the certificate ends soon, no first one came, or the trouble is one that stays.
     needs_person: bool,
 };
@@ -168,6 +171,7 @@ pub const Renewer = struct {
     account_version: storage_object.Version = .{},
     account_key: message.Key = .{},
     current_version: ?storage_object.Version = null,
+    explanation: message.Url = .{},
 
     issuance: Issuance = undefined,
     is_issuing: bool = false,
@@ -296,11 +300,13 @@ pub const Renewer = struct {
 
     pub fn report(renewer: *const Renewer, now: Time) Report {
         const ledger = &renewer.ledger;
+        const has_explanation = !renewer.explanation.is_empty() and std.mem.eql(u8, ledger.holder.slice(), renewer.holder.slice());
         return .{
             .not_after = if (ledger.current == null) null else ledger.not_after,
             .failures = ledger.failures,
             .reason = ledger.reason,
             .trouble = renewer.trouble,
+            .explanation_url = if (has_explanation) renewer.explanation.slice() else null,
             .needs_person = ledger_module.needs_person(ledger, now) or (renewer.trouble != null and renewer.trouble.?.needs_person()),
         };
     }

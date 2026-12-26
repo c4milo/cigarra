@@ -13,6 +13,8 @@ pub const name_bytes_max = 253;
 pub const label_bytes_max = 63;
 /// The longest name of a certificate profile, in bytes.
 pub const profile_bytes_max = 64;
+/// The profiles of one directory. Let's Encrypt has 3.
+pub const profiles_max = 16;
 /// The longest identifier of a certificate, as RFC 9773 §4.1 writes one: an authority key identifier and a
 /// serial number of 20 bytes each take 27 letters each.
 pub const certificate_id_bytes_max = 128;
@@ -64,9 +66,12 @@ pub const request_gap_ms = 100;
 
 /// How long a program may keep the directory.
 pub const directory_age_ms_max = time.day_ms;
-/// How long a program waits before it asks for the renewal window again.
-pub const renewal_check_ms_min = 12 * time.hour_ms;
+/// The shortest and the longest wait that the authority may ask for between two questions about the renewal
+/// window. They are the ones of RFC 9773 §4.3.2.
+pub const renewal_check_ms_min = time.minute_ms;
 pub const renewal_check_ms_max = time.day_ms;
+/// The wait after an answer that names none, or that did not come (RFC 9773 §4.3.3).
+pub const renewal_check_ms_default = 6 * time.hour_ms;
 /// When the authority gives no window, renew once this part of the lifetime is left: a third.
 pub const renewal_lifetime_divisor = 3;
 

@@ -1,82 +1,17 @@
 //! What an issuance does with one answer of each kind.
 const std = @import("std");
 const cigarra = @import("cigarra");
-const stdx = @import("stdx");
 const fake_certificate = @import("fake_certificate.zig");
-const program_module = @import("program.zig");
+const desk_module = @import("desk.zig");
 
 const testing = std.testing;
 const Response = cigarra.message.Response;
-const start: cigarra.time.Time = 1_800_000_000_000;
+const Desk = desk_module.Desk;
+const order_url = desk_module.order_url;
+const order_with = desk_module.order_with;
+const problem_with = desk_module.problem_with;
+const start = desk_module.start;
 const minute = cigarra.time.minute_ms;
-
-/// An issuance that goes on from a saved order, and a clock.
-const Desk = struct {
-    random: program_module.Random = .{},
-    crypto: stdx.crypto.Context = undefined,
-    account_key: cigarra.message.Key = .{},
-    certificate_key: cigarra.message.Key = .{},
-    directory: cigarra.authority.Directory = .{},
-    issuance: cigarra.Issuance = undefined,
-    now: cigarra.time.Time = start,
-
-    fn init(desk: *Desk, saved_order: ?[]const u8) !void {
-        desk.* = .{};
-        desk.crypto = desk.random.context();
-        try desk.crypto.certificate_request.generate_key(&desk.account_key);
-        try desk.crypto.certificate_request.generate_key(&desk.certificate_key);
-        try desk.directory.new_nonce.set("https://ca.test/nonce");
-        try desk.directory.new_order.set("https://ca.test/order");
-        try desk.issuance.init(&.{
-            .crypto = &desk.crypto,
-            .directory = &desk.directory,
-            .account_key = &desk.account_key,
-            .account_url = "https://ca.test/accounts/0",
-            .agrees_to_terms = false,
-            .name = "a.test",
-            .challenge = .dns_01,
-            .order_url = saved_order,
-            .certificate_key = if (saved_order == null) null else &desk.certificate_key,
-        });
-        try desk.answer("https://ca.test/nonce", .{ .status = 200, .nonce = "n0" });
-    }
-
-    /// Waits as the issuance asks, takes its request, and answers it.
-    fn answer(desk: *Desk, url: []const u8, response: Response) !void {
-        try desk.expect_request(url);
-        desk.issuance.received(&response, desk.now);
-    }
-
-    fn expect_request(desk: *Desk, url: []const u8) !void {
-        const step = desk.issuance.next(desk.now);
-        if (step == .wait) {
-            desk.now = step.wait;
-            return testing.expectEqualStrings(url, desk.issuance.next(desk.now).send.url);
-        }
-        try testing.expectEqualStrings(url, step.send.url);
-    }
-
-    /// Refuses as many nonces of one request as an authority may.
-    fn refuse_nonces(desk: *Desk, url: []const u8) !void {
-        for (0..cigarra.limits.nonce_tries_max) |_| try desk.answer(url, problem_with(400, "badNonce"));
-    }
-
-    fn expect_stop(desk: *Desk, reason: cigarra.issuance.Reason, until: ?cigarra.time.Time) !void {
-        const refusal = desk.issuance.next(desk.now).stopped;
-        try testing.expectEqual(reason, refusal.reason);
-        try testing.expectEqual(until, refusal.until);
-    }
-};
-
-const order_url = "https://ca.test/orders/0";
-
-fn order_with(comptime status: []const u8) Response {
-    return .{ .status = 200, .nonce = "n1", .body = "{\"status\":\"" ++ status ++ "\",\"authorizations\":[\"https://ca.test/z\"],\"finalize\":\"https://ca.test/f\",\"certificate\":\"https://ca.test/c\"}" };
-}
-
-fn problem_with(status: u16, comptime kind: []const u8) Response {
-    return .{ .status = status, .nonce = "n1", .retry_after = "600", .body = "{\"type\":\"urn:ietf:params:acme:error:" ++ kind ++ "\"}" };
-}
 
 test "each refusal has its reason and its time" {
     const cases = [_]struct { response: Response, reason: cigarra.issuance.Reason }{
