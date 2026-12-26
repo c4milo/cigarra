@@ -19,6 +19,9 @@ const Time = cigarra.time.Time;
 const storage_key: cigarra.StorageKey = @splat(1);
 const account_storage_key: cigarra.StorageKey = @splat(2);
 pub const loopback: colibri.client.Address = .init(&.{ 127, 0, 0, 1 }, 0);
+/// The file of certificate authorities can be the one of the operating system.
+const trusted_bytes_max = 1024 * 1024;
+const trusted_max = 512;
 /// A pass waits this long at most, and one scenario has at most so many.
 const pass_wait_ns_max = 100 * std.time.ns_per_ms;
 
@@ -83,12 +86,12 @@ pub const World = struct {
     pub fn init(world: *World, process: std.process.Init, server: *const Server) !void {
         const arena = process.arena.allocator();
         const arguments = try process.minimal.args.toSlice(arena);
-        const file = try std.Io.Dir.cwd().readFileAlloc(process.io, arguments[1], arena, .limited(64 * 1024));
+        const file = try std.Io.Dir.cwd().readFileAlloc(process.io, arguments[1], arena, .limited(trusted_bytes_max));
         world.random = .{ .io = process.io };
         world.io = process.io;
         world.server = server.*;
         world.crypto = stdx.crypto.init(.detect(), .init(&world.random, Random.fill));
-        world.trusted = try colibri.tls.pem.anchors(file, try arena.alloc(u8, file.len), try arena.alloc(colibri.tls.Anchor, 4));
+        world.trusted = try colibri.tls.pem.anchors(file, try arena.alloc(u8, file.len), try arena.alloc(colibri.tls.Anchor, trusted_max));
         world.storage = .{ .arena = arena };
         world.is_connected = false;
         world.has_bucket = false;
@@ -234,7 +237,10 @@ pub const World = struct {
                 client.write(&change, world.loop.now_ns());
                 switch (try world.wait_for(client)) {
                     .written => publisher.written(),
-                    .refused => publisher.refused(),
+                    .refused => |refusal| {
+                        std.debug.print("{s}: Cloudflare refused: {any}\n", .{ world.server.name, refusal });
+                        publisher.refused();
+                    },
                     .unwritten => publisher.unwritten(world.now()),
                 }
             },
@@ -303,7 +309,10 @@ pub const World = struct {
     fn get_certificate(world: *World, name: []const u8, number: u64) !Time {
         const next_check = try world.run_renewer(false);
         const report = world.renewer.report(world.now());
-        if (next_check.failure != null or report.reason != null or next_check.until < world.now()) return error.CheckUnexpected;
+        if (next_check.failure != null or report.reason != null or next_check.until < world.now()) {
+            std.debug.print("{s}: {s} has no certificate: {any} {any}\n", .{ world.server.name, name, next_check.failure, report.reason });
+            return error.CheckUnexpected;
+        }
         return world.read_certificate(name, number);
     }
 

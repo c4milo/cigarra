@@ -7,6 +7,8 @@
 //! - `zig build cloudflare-check` proves names to Pebble through a stand-in for Cloudflare. It needs Python 3 too.
 //! - `zig build http-challenge-check` proves names to Pebble with files in MinIO. It needs Go and Python 3 too.
 //! - `zig build boulder-check` gets certificates from Boulder, Let's Encrypt's own server, which must run already.
+//! - `zig build lets-encrypt-check` gets a certificate from Let's Encrypt's staging environment, with a proof in a real
+//!   zone of Cloudflare. It needs the settings that `test/lets_encrypt/lets_encrypt_check.sh` names.
 //! - `zig build lint` scores cognitive complexity and runs the rules of tools/lint.zig.
 //! - `zig build lint-commits` checks the commit messages that this branch adds.
 //! - `zig build hooks` makes git run .githooks/pre-push, which runs `zig build pre-push`.
@@ -78,13 +80,14 @@ fn add_server_checks(b: *std.Build, cigarra: *std.Build.Module, rotor: *std.Buil
         .{ "cloudflare", "cloudflare-check", "Prove names to Pebble through a stand-in for Cloudflare's API and its name servers" },
         .{ "http_challenge", "http-challenge-check", "Prove names to Pebble with files in a public bucket of MinIO" },
         .{ "boulder", "boulder-check", "Get certificates from a Boulder that runs, Let's Encrypt's own server" },
+        .{ "lets_encrypt", "lets-encrypt-check", "Get a certificate from Let's Encrypt's staging environment, through a real zone of Cloudflare" },
     }) |check| {
         const name, const step, const description = check;
         const module = b.createModule(.{ .root_source_file = b.path(b.fmt("test/{s}/{s}.zig", .{ name, name })), .target = cigarra.resolved_target, .optimize = cigarra.optimize, .link_libc = true });
         module.addImport("cigarra", cigarra);
         module.addImport("server", server);
         module.addImport("rotor", rotor);
-        module.addImport("cocuyo", cigarra.import_table.get("cocuyo").?);
+        for ([_][]const u8{ "cocuyo", "colibri" }) |library| module.addImport(library, cigarra.import_table.get(library).?);
         const run = b.addSystemCommand(&.{b.fmt("test/{s}/{s}_check.sh", .{ name, name })});
         run.addArtifactArg(b.addExecutable(.{ .name = name, .root_module = module }));
         run.setCwd(b.path("."));
