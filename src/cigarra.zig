@@ -1,7 +1,7 @@
 //! cigarra: certificates from Let's Encrypt, and from each other authority that speaks ACME (RFC 8555).
 //!
-//! This module is the protocol. It opens no socket, reads no clock and draws no random byte of its own: the
-//! program gives it each of these.
+//! The protocol opens no socket, reads no clock and draws no random byte of its own: the program gives it each of
+//! these. The clients that send its requests, each named `Client`, work on the program's reactor.
 pub const limits = @import("limits.zig");
 pub const time = @import("time.zig");
 pub const message = @import("message.zig");
@@ -14,6 +14,9 @@ pub const cloudflare = @import("cloudflare/cloudflare.zig");
 pub const certificate = @import("certificate/certificate_chain.zig");
 pub const renewal = @import("renewal/renewal_plan.zig");
 pub const name = @import("name.zig");
+pub const AttachedOptions = @import("https_exchange.zig").AttachedOptions;
+/// The type of `http` in each client.
+pub const HttpClient = @import("https_exchange.zig").Http;
 
 pub const storage = @import("storage/storage_object.zig");
 pub const stored_certificate = @import("storage/stored_certificate.zig");

@@ -100,8 +100,16 @@ const cigarra = b.dependency("cigarra", .{ .target = target, .optimize = optimiz
 exe.root_module.addImport("cigarra", cigarra.module("cigarra"));
 ```
 
-Cigarra brings three libraries: [stdx](https://github.com/c4milo/stdx) for its cryptography,
-[colibri](https://github.com/c4milo/colibri) for HTTPS, and [cocuyo](https://github.com/c4milo/cocuyo) for the DNS. If your program uses them too, name the same versions.
+Cigarra brings four libraries: [stdx](https://github.com/c4milo/stdx) for its cryptography,
+[colibri](https://github.com/c4milo/colibri) for HTTPS, [cocuyo](https://github.com/c4milo/cocuyo) for the DNS, and
+[rotor](https://github.com/c4milo/rotor), an event loop. If your program uses them too, name the
+same versions, and ask for them with the same options. If not, Zig builds two of each, and their types differ:
+
+```zig
+const release = optimize != .Debug;
+const rotor = b.dependency("rotor", .{ .target = target, .release = release });
+const colibri = b.dependency("colibri", .{ .target = target, .release = release, .rotor = true });
+```
 
 ## Keep a certificate valid
 
@@ -152,10 +160,20 @@ own lookup does not.
 
 ### Send the requests
 
-`cigarra.authority.Client` does the `send` step. It is an HTTPS client that runs on your event loop:
+`cigarra.authority.Client` does the `send` step. It is an HTTPS client that runs on your program's
+[rotor](https://github.com/c4milo/rotor) reactor, beside your other work. If your program has another event loop, send
+the requests with an HTTPS client of your own.
+
+Count each client in the options of the reactor: it takes `cigarra.HttpClient.operations_max` operations and two
+pollers. A reactor that is full ends the program.
 
 ```zig
-// Once.
+// Once, after the first tick of the reactor. All the clients of Cigarra can share it.
+const attached: cigarra.AttachedOptions = .{
+    .loop = reactor.shared(),
+    .group = group, // From `reactor.reserve_scheduling_group`.
+    .answers = &answers, // Your task. It runs when a client has an answer.
+};
 try client.init(&.{
     .crypto = crypto,
     .directory_url = cigarra.authority.staging_url,
@@ -163,14 +181,14 @@ try client.init(&.{
     .trusted = trusted, // The root certificates that you trust.
     .user_agent = "example/1.0",
     .unix_seconds = unix_seconds,
-    .now_ns = now_ns,
+    .attached = attached,
 });
 
 // For each `send`.
-client.send(&request, now_ns);
+client.send(&request);
 
-// After each turn of the loop, and at `client.wake_time()`.
-if (client.take_answer(now_ns)) |answer| switch (answer) {
+// When the task `answers` runs.
+if (client.take_answer()) |answer| switch (answer) {
     .received => |response| renewer.received(response, now),
     .lost => renewer.lost(now),
 };
@@ -196,7 +214,7 @@ if (is_removal) publisher.remove(proof) else publisher.publish(proof);
 
 switch (publisher.next(now)) {
     .ask => |ask| {}, // Ask the DNS with cocuyo. Then call `answered` or `unanswered`.
-    .write => |change| cloudflare.write(&change, now_ns), // See below.
+    .write => |change| cloudflare.write(&change), // See below.
     .wait => |until| {}, // Call `next` again at this time.
     .done => if (is_removal) renewer.removed() else renewer.published(),
     .failed => |failure| {
@@ -219,11 +237,11 @@ try cloudflare.init(&.{
     .trusted = trusted,
     .user_agent = "example/1.0",
     .unix_seconds = unix_seconds,
-    .now_ns = now_ns,
+    .attached = attached,
 });
 
-// After each turn of the loop, and at `cloudflare.wake_time()`.
-if (cloudflare.take_answer(now_ns)) |answer| switch (answer) {
+// When the task `answers` runs.
+if (cloudflare.take_answer()) |answer| switch (answer) {
     .written => publisher.written(),
     .refused => publisher.refused(), // It holds the status and the number of the error, for your log.
     .unwritten => publisher.unwritten(now),
@@ -248,7 +266,7 @@ next run or another copy finds it there. When the DNS provider fails, the renewe
 can still stay when you delete the ledger, when no renewer runs for that name again, or when the provider refuses for
 so long that more than 4 proofs wait. It does no harm, and you can delete it.
 
-[`test/server/dns.zig`](test/server/dns.zig) shows how to run cocuyo on the loop.
+[`test/server/dns.zig`](test/server/dns.zig) shows how to run cocuyo on the reactor.
 
 ### Publish the proof on a web server
 
@@ -288,7 +306,7 @@ var publisher: cigarra.http_challenge.Publisher = .init(&.{ .resolvers = &resolv
 if (is_removal) publisher.remove(proof) else publisher.publish(name, proof);
 
 switch (publisher.next(now)) {
-    .write => |change| proofs.write(&change, now, now_ns), // See below.
+    .write => |change| proofs.write(&change, now), // See below.
     .ask => |ask| {}, // Ask the DNS with cocuyo. Then call `answered` or `unanswered`.
     .look => |look| try web.start(&options, &look), // Then `web.take_answer`. Call the function of its name.
     .wait => |until| {}, // Call `next` again at this time.
@@ -326,15 +344,15 @@ try bucket.init(&.{
     .addresses = &bucket_addresses,
     .trusted = trusted,
     .unix_seconds = unix_seconds,
-    .now_ns = now_ns,
+    .attached = attached,
 });
 
 // For each `read` and each `write`.
-bucket.read(path, now, now_ns);
-bucket.write(&write, now, now_ns);
+bucket.read(path, now);
+bucket.write(&write, now);
 
-// After each turn of the loop, and at `bucket.wake_time()`.
-if (bucket.take_answer(now_ns)) |answer| switch (answer) {
+// When the task `answers` runs.
+if (bucket.take_answer()) |answer| switch (answer) {
     .found => |found| renewer.found(found.body, found.version, now),
     .absent => renewer.absent(now),
     .unread => renewer.unread(now), // It holds the status and the name of the error, for your log.
@@ -350,8 +368,8 @@ take conditions on writes, which keep two renewers apart. Amazon S3, Cloudflare 
 tested. A key that needs a session token, such as one of a role in AWS, does not work yet.
 
 Each client takes about 400 KiB, so give it a place of its own and not one on the stack. One client can serve many
-renewers that take turns. [`test/server/client_host.zig`](test/server/client_host.zig) shows
-how to run it on [rotor](https://github.com/c4milo/rotor), an event loop.
+renewers that take turns. [`test/server/reactor.zig`](test/server/reactor.zig) shows
+the reactor that runs them.
 
 ## Use the certificate on a server
 
@@ -368,7 +386,7 @@ try reader.init(&.{
 defer reader.deinit();
 
 switch (reader.next(now)) {
-    .read => |path| bucket.read(path, now, now_ns), // Then call `found`, `absent` or `unread`.
+    .read => |path| bucket.read(path, now), // Then call `found`, `absent` or `unread`.
     .use => |use| {
         // `use.certificate.chain` is the certificate in PEM, and `use.certificate.key` its private key.
         // Use them for each new connection, and save `use.copy` in a file.

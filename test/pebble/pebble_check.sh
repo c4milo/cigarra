@@ -15,5 +15,12 @@ install_pebble
 start_challenge_server
 start_pebble
 
-wait_for_ports 14000 8055
+# It reads each request and answers none. The end of its input would end it, and a pipe that is open for writing too
+# has no end.
+mkfifo "$work/silent.in"
+openssl s_server -accept 127.0.0.1:14443 -quiet -cert "$pebble_folder/test/certs/localhost/cert.pem" \
+  -key "$pebble_folder/test/certs/localhost/key.pem" <>"$work/silent.in" &>"$work/silent.log" &
+servers+=($!)
+
+wait_for_ports 14000 8055 14443
 "$program" "$pebble_folder/test/certs/pebble.minica.pem"

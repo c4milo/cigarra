@@ -1,8 +1,7 @@
 //! Adds and removes the records of proofs in a zone that Cloudflare serves, one at a time, over HTTPS.
 //!
-//! It opens no socket. Its `http` is a hosted client of colibri, which the program runs on its own loop beside
-//! its other ones. For each `write` of a `dns_challenge.Publisher`, the program calls `write` here, and then
-//! `take_answer` after each turn of the loop until there is one.
+//! It works on the program's own reactor. For each `write` of a `dns_challenge.Publisher`, the program calls
+//! `write` here, and then `take_answer` when its task `answers` runs.
 //!
 //! The API: https://developers.cloudflare.com/api/resources/dns/subresources/records/
 const std = @import("std");
@@ -41,8 +40,8 @@ pub const Options = struct {
     user_agent: []const u8,
     /// The wall clock, for the dates of Cloudflare's certificate.
     unix_seconds: u64,
-    /// The clock of the program's loop.
-    now_ns: u64,
+    /// The program's reactor, which the client works on.
+    attached: https_exchange.AttachedOptions,
 };
 
 pub const InitError = Http.InitError || error{
@@ -57,7 +56,7 @@ pub const InitError = Http.InitError || error{
 /// It has about 400 KiB, too large for a stack, and stays in place while it lives. One is enough for all the
 /// certificates of a zone that take turns.
 pub const Client = struct {
-    /// The program's loop runs it: `turn`, `complete`, `shutdown` and `stopped`.
+    /// The program calls its `shutdown` and `stopped` before `deinit`.
     http: Http,
     exchange: https_exchange.Exchange,
     features: stdx.platform.CpuFeatures,
@@ -73,7 +72,6 @@ pub const Client = struct {
     path: [limits.cloudflare_path_bytes_max]u8,
     body: [limits.cloudflare_body_bytes_max]u8,
 
-    pub const HttpClient = Http;
     const scheme = "Bearer ";
     const Authorization = Text(scheme.len + limits.cloudflare_token_bytes_max);
 
@@ -97,13 +95,13 @@ pub const Client = struct {
             .addresses = options.addresses,
             .trusted = options.trusted,
             .unix_seconds = options.unix_seconds,
-            .now_ns = options.now_ns,
+            .attached = options.attached,
         });
     }
 
     /// Ends the client, and writes zeros over the token. The program calls it after `http.stopped()`.
     pub fn deinit(client: *Client) void {
-        client.http.deinit();
+        client.exchange.deinit();
         std.crypto.secureZero(u8, &client.authorization.bytes);
         client.* = undefined;
     }
@@ -114,17 +112,17 @@ pub const Client = struct {
     }
 
     /// Adds or removes a record. Its name and its content stay in place until `take_answer` gives an answer, as
-    /// those of a publisher do. The program turns `http` next.
-    pub fn write(client: *Client, change: *const Change, now_ns: u64) void {
+    /// those of a publisher do.
+    pub fn write(client: *Client, change: *const Change) void {
         client.change = change.*;
         // Cloudflare puts the zone's name behind a name of another zone. The record would then be at a third place.
         if (!is_in_zone(change.name, client.zone_name)) {
             client.state = .outside;
-            return client.exchange.send(null, now_ns);
+            return client.exchange.send(null);
         }
         client.state = if (change.kind == .add) .add else .find;
         const request = if (change.kind == .add) client.request_to_add() else client.request_to_find();
-        client.exchange.send(request catch null, now_ns);
+        client.exchange.send(request catch null);
     }
 
     fn request_to_add(client: *Client) error{TooLong}!colibri.client.Request {
@@ -148,11 +146,9 @@ pub const Client = struct {
         return std.fmt.bufPrint(&client.path, "/client/v4/zones/{s}/dns_records" ++ rest, .{client.zone_id} ++ values) catch error.TooLong;
     }
 
-    /// What came of the change, once it ended. The program calls it after each turn of its loop, and at `wake_time`
-    /// too. A removal takes two requests, and this starts the second one: after null, the program turns `http`
-    /// before it waits.
-    pub fn take_answer(client: *Client, now_ns: u64) ?Answer {
-        const response = switch (client.exchange.take(now_ns) orelse return null) {
+    /// What came of the change, once it ended. The program calls it when its task `answers` runs. A removal takes two requests, and this starts the second one.
+    pub fn take_answer(client: *Client) ?Answer {
+        const response = switch (client.exchange.take() orelse return null) {
             .lost, .too_large => return if (client.state == .outside) .{ .refused = .{} } else .{ .unwritten = .{} },
             .response => |response| response,
         };
@@ -166,22 +162,16 @@ pub const Client = struct {
                 .answer => |answer| return answer,
                 .id => |id| {
                     client.state = .remove;
-                    client.exchange.send(client.request_to_remove(id.slice()) catch null, now_ns);
+                    client.exchange.send(client.request_to_remove(id.slice()) catch null);
                     return null;
                 },
             },
         }
     }
 
-    /// When the program calls `take_answer` at the latest: at once for an answer that is there. Null when no
-    /// request runs.
-    pub fn wake_time(client: *const Client) ?u64 {
-        return client.exchange.wake_time();
-    }
-
     /// Forgets the change, for a program that ends its renewer.
-    pub fn cancel(client: *Client, now_ns: u64) void {
-        client.exchange.cancel(now_ns);
+    pub fn cancel(client: *Client) void {
+        client.exchange.cancel();
     }
 };
 

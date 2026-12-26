@@ -32,8 +32,8 @@ pub const Options = struct {
     trusted: []const colibri.tls.Anchor,
     /// The wall clock, for the dates of the storage's certificate.
     unix_seconds: u64,
-    /// The clock of the program's loop.
-    now_ns: u64,
+    /// The program's reactor, which the client works on.
+    attached: https_exchange.AttachedOptions,
 };
 
 pub const InitError = Http.InitError || error{
@@ -107,25 +107,25 @@ pub const Bucket = struct {
             .addresses = options.addresses,
             .trusted = options.trusted,
             .unix_seconds = options.unix_seconds,
-            .now_ns = options.now_ns,
+            .attached = options.attached,
         });
     }
 
-    pub fn get(bucket: *Bucket, path: []const u8, now: Time, now_ns: u64) void {
-        bucket.send(bucket.signed.get(&bucket.endpoint, seconds_of(now), path, null), "", now_ns);
+    pub fn get(bucket: *Bucket, path: []const u8, now: Time) void {
+        bucket.send(bucket.signed.get(&bucket.endpoint, seconds_of(now), path, null), "");
     }
 
     /// The body stays in place until `take` gives an answer.
-    pub fn put(bucket: *Bucket, path: []const u8, body: []const u8, condition: s3.Condition, now: Time, now_ns: u64) void {
-        bucket.send(bucket.signed.put(&bucket.endpoint, seconds_of(now), path, body.len, condition), body, now_ns);
+    pub fn put(bucket: *Bucket, path: []const u8, body: []const u8, condition: s3.Condition, now: Time) void {
+        bucket.send(bucket.signed.put(&bucket.endpoint, seconds_of(now), path, body.len, condition), body);
     }
 
-    pub fn delete(bucket: *Bucket, path: []const u8, now: Time, now_ns: u64) void {
-        bucket.send(bucket.signed.delete(&bucket.endpoint, seconds_of(now), path), "", now_ns);
+    pub fn delete(bucket: *Bucket, path: []const u8, now: Time) void {
+        bucket.send(bucket.signed.delete(&bucket.endpoint, seconds_of(now), path), "");
     }
 
-    fn send(bucket: *Bucket, signing: s3.Request.Error!void, body: []const u8, now_ns: u64) void {
-        signing catch return bucket.exchange.send(null, now_ns);
+    fn send(bucket: *Bucket, signing: s3.Request.Error!void, body: []const u8) void {
+        signing catch return bucket.exchange.send(null);
         const signed = bucket.signed.client_headers();
         bucket.headers[0] = bucket.header;
         @memcpy(bucket.headers[1..][0..signed.len], signed);
@@ -134,14 +134,14 @@ pub const Bucket = struct {
             .path = bucket.signed.target(),
             .headers = bucket.headers[0 .. 1 + signed.len],
             .body = body,
-        }, now_ns);
+        });
     }
 
     pub const Ended = struct { reply: ?Reply };
 
     /// How the request ended, with no reply when no answer came. Null while it runs.
-    pub fn take(bucket: *Bucket, now_ns: u64) ?Ended {
-        const ended = bucket.exchange.take(now_ns) orelse return null;
+    pub fn take(bucket: *Bucket) ?Ended {
+        const ended = bucket.exchange.take() orelse return null;
         return .{
             .reply = switch (ended) {
                 .lost => null,

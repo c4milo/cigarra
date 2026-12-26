@@ -55,7 +55,7 @@ pub fn main(process: std.process.Init) !void {
         .trusted = world.trusted,
         .user_agent = "cigarra-test/1",
         .unix_seconds = world.unix_seconds(),
-        .now_ns = world.loop.now_ns(),
+        .attached = world.reactor.attached(),
     });
     // The profile gives 45 days.
     try world.get_and_renew(&.{ .name = settings.name, .profile = "tlsserver" }, 32 * cigarra.time.day_ms);
