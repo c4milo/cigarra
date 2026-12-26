@@ -118,6 +118,29 @@ test "a storage that is down for three days costs no certificate" {
     try expect_two_certificates(&world);
 }
 
+test "a copy that knows of no certificate says so when the storage stays down" {
+    var world: World = undefined;
+    try world.init(15);
+    defer world.deinit();
+    const copy = try world.add_copy();
+    world.storage.is_down = true;
+    try world.run_until(start + 90 * cigarra.time.second_ms);
+    try testing.expect(!copy.renewer.report(world.authority.now).needs_person);
+    try world.run_until(start + 5 * minute);
+    try testing.expect(copy.renewer.report(world.authority.now).needs_person);
+    world.storage.is_down = false;
+    try world.run_until(start + hour);
+    try testing.expect(!copy.renewer.report(world.authority.now).needs_person);
+
+    // With a certificate that lasts, nobody has to look yet.
+    world.storage.is_down = true;
+    try world.run_until(start + day);
+    try testing.expect(!copy.renewer.report(world.authority.now).needs_person);
+    try world.start_copy(copy);
+    try world.run_until(start + day + 5 * minute);
+    try testing.expect(copy.renewer.report(world.authority.now).needs_person);
+}
+
 test "a wrong proof is tried a few times a day, and then the certificate comes" {
     for ([_]bool{ true, false }) |is_careless| {
         var world: World = undefined;

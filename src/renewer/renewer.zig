@@ -121,7 +121,8 @@ pub const Report = struct {
     /// The page where the authority explains when it wants the renewal, such as one about an incident. Null when it
     /// named none, or when another copy asked it last.
     explanation_url: ?[]const u8,
-    /// A person must look: the certificate ends soon, no first one came, or the trouble is one that stays.
+    /// A person must look: the certificate ends soon, no first one came, or the trouble is one that stays. Also
+    /// when the renewer knows of no certificate, and trouble stopped it several times in a row.
     needs_person: bool,
 };
 
@@ -182,6 +183,8 @@ pub const Renewer = struct {
     /// When the rest began. A clock that went back ends it.
     rest_began: Time = 0,
     trouble: ?Trouble = null,
+    /// The rests in a row that a trouble began.
+    troubled_rests: u32 = 0,
     path: storage_object.Path = .{},
     body: Text(limits.object_bytes_max) = .{},
     url: message.Url = .{},
@@ -300,6 +303,8 @@ pub const Renewer = struct {
 
     pub fn report(renewer: *const Renewer, now: Time) Report {
         const ledger = &renewer.ledger;
+        // The ledger counts no failure of the storage or of the directory, so wrong settings show only here.
+        const is_stuck = ledger.current == null and renewer.troubled_rests >= limits.alarm_failures;
         const has_explanation = !renewer.explanation.is_empty() and std.mem.eql(u8, ledger.holder.slice(), renewer.holder.slice());
         return .{
             .not_after = if (ledger.current == null) null else ledger.not_after,
@@ -307,7 +312,7 @@ pub const Renewer = struct {
             .reason = ledger.reason,
             .trouble = renewer.trouble,
             .explanation_url = if (has_explanation) renewer.explanation.slice() else null,
-            .needs_person = ledger_module.needs_person(ledger, now) or (renewer.trouble != null and renewer.trouble.?.needs_person()),
+            .needs_person = is_stuck or ledger_module.needs_person(ledger, now) or (renewer.trouble != null and renewer.trouble.?.needs_person()),
         };
     }
 
@@ -340,6 +345,7 @@ pub const Renewer = struct {
         renewer.rest = .{ .until = @min(rest.until, now + limits.rest_ms_max), .trouble = rest.trouble };
         renewer.rest_began = now;
         renewer.trouble = rest.trouble;
+        renewer.troubled_rests = if (rest.trouble == null) 0 else renewer.troubled_rests +| 1;
         renewer.state = .resting;
     }
 
