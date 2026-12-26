@@ -5,7 +5,7 @@
 ## Checks
 
 - [ ] `zig build test` passes.
-- [ ] `zig build pebble-check` passes, if the change touches what a request holds, how an answer is read, or
+- [ ] `zig build pebble-check step-ca-check` passes, if the change touches what a request holds, how an answer is read, or
       `src/authority/`.
 - [ ] A change of behaviour has a test that fails without it.
 - [ ] A rule of a specification has its section in a comment.

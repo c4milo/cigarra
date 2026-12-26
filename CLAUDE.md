@@ -39,8 +39,8 @@ cigarra is an ACME client library in Zig 0.16. It is a general product: it names
 - Prose is Simplified Technical English: short sentences, the active voice, no metaphor.
 - A commit message is a Conventional Commit, with a subject of 72 columns or fewer and a body of 100 words or fewer that
   says why. It names no AI tool.
-- Run `zig build test` before each commit. Run `zig build pebble-check` too when you change what a request holds, how an
-  answer is read, or `src/authority/`.
+- Run `zig build test` before each commit. Run `zig build pebble-check step-ca-check` too when you change what a request
+  holds, how an answer is read, or `src/authority/`.
 
 ## Ask before
 
