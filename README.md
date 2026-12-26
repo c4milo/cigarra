@@ -61,7 +61,7 @@ authorities speak it too.
 | Load the newest certificate on each server | Works with MinIO |
 | Publish the proof in Cloudflare's DNS | Works with a stand-in for Cloudflare. Not tried yet with Cloudflare itself |
 | Publish the proof in the DNS of another provider | Your program changes the record, and Cigarra looks it up |
-| Serve the proof from a web server | Planned. Until then, your program does it |
+| Serve the proof from a web server, through a file in a public bucket | Works with Pebble and MinIO. Not tried yet with Cloudflare |
 | Certificates from Let's Encrypt itself | Not tried yet |
 
 There is no release yet, and any name can change.
@@ -241,6 +241,66 @@ so long that more than 4 proofs wait. It does no harm, and you can delete it.
 
 [`test/server/dns.zig`](test/server/dns.zig) shows how to run cocuyo on the loop.
 
+### Publish the proof on a web server
+
+With an HTTP challenge, Let's Encrypt asks the web server of the name for a file. It cannot prove a wildcard, such as
+`*.example.com`. It is the way for a name whose DNS you cannot change, such as one of a customer.
+
+Your web servers do not need the file. They need one rule, which sends each request for a proof to a public bucket.
+Let's Encrypt follows it:
+
+```text
+http://www.example.com/.well-known/acme-challenge/<token>
+  -> https://proofs.example-proofs.com/.well-known/acme-challenge/<token>
+```
+
+Set it up once:
+
+1. **Make a bucket for the proofs alone**, and let everyone read a file in it. Never use the bucket of your
+   certificates. With Cloudflare R2, connect a domain to the bucket, because its `r2.dev` address is for tests.
+2. **Make the redirect.** In Cloudflare it is a redirect rule for the names that you list, and those names must go
+   through Cloudflare's proxy. This is its condition, and then its target:
+
+   ```text
+   http.host in {"www.example.com"} and starts_with(http.request.uri.path, "/.well-known/acme-challenge/")
+   concat("https://proofs.example-proofs.com", http.request.uri.path)
+   ```
+
+   Any other web server can send the same redirect.
+
+An `http_challenge.Publisher` then does the `publish` and `remove` steps. It writes the file, and asks for it at the
+address of the name until the redirect gives it. After 8 tries, about a minute, it gives up and says why:
+
+```zig
+// Once.
+var publisher: cigarra.http_challenge.Publisher = .init(&.{ .resolvers = &resolvers });
+
+// For each `publish` and each `remove`. `name` is the name of the certificate.
+if (is_removal) publisher.remove(proof) else publisher.publish(name, proof);
+
+switch (publisher.next(now)) {
+    .write => |change| proofs.write(&change, now, now_ns), // See below.
+    .ask => |ask| {}, // Ask the DNS with cocuyo. Then call `answered` or `unanswered`.
+    .look => |look| try web.start(&options, &look), // Then `web.take_answer`. Call the function of its name.
+    .wait => |until| {}, // Call `next` again at this time.
+    .done => if (is_removal) renewer.removed() else renewer.published(),
+    .failed => |failure| {
+        log(failure); // Why, for a person.
+        if (is_removal) renewer.not_removed(now) else renewer.unpublished();
+    },
+}
+```
+
+`proofs` is a `cigarra.storage.ProofClient` for the public bucket. It takes the same options as the client of the next
+section, and its answers are those of `cloudflare.Client`. Its key must allow `s3:PutObject` and `s3:DeleteObject`. `web` is a `cigarra.http_challenge.Client`, which gets one file. Each `look` can go to another
+server, so start a new one each time, and end it before the next step.
+[`test/server/proof_files.zig`](test/server/proof_files.zig) has the whole loop.
+
+The publisher goes only where Let's Encrypt goes: 9 redirects at most, to the ports 80 and 443, and to no private
+address. In some ways it is stricter. After a redirect to HTTPS, that server needs a valid certificate and TLS 1.3. So
+let the redirect of the proofs come before one that sends all visitors to HTTPS. A redirect must also name a host, and
+not an IP address.
+
 ### Read and write the storage
 
 `cigarra.storage.Client` does the `read` and `write` steps, in a bucket of any storage that speaks Amazon S3's API. It
@@ -377,6 +437,8 @@ says what to do. After a crash, give the saved account, order and key to `init`,
 - `zig build cloudflare-check` proves names to Pebble through a program that stands in for Cloudflare. It loses an
   answer, gives an error in place of another, and has a name server that is a second late. It is written from
   Cloudflare's documentation, so it cannot show that Cloudflare works that way.
+- `zig build http-challenge-check` proves names to Pebble with files in MinIO, through a web server that redirects to
+  them.
 - [docs/conformance.md](docs/conformance.md) lists the rules of the ACME standards that Cigarra follows, and what checks each one.
 
 No test asks Let's Encrypt for anything.

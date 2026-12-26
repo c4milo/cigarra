@@ -11,6 +11,7 @@ pub const Dns = struct {
     /// The engine has a tag where the user data of each client has its number.
     const Engine = cocuyo_rotor.Resolver(.{ .lookups = 1, .tag = @as(u16, Loop.dns_number) << 8, .tcp_connections = 1 });
     pub const operations_max = Engine.loop_operations;
+    pub const Outcome = @FieldType(Engine.Result, "outcome");
 
     loop: *Loop,
     engine: Engine,

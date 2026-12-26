@@ -22,8 +22,8 @@ pub const Tag = packed struct(u32) {
 };
 
 pub const Loop = struct {
-    /// The authority, the server of the proofs, the bucket, and Cloudflare.
-    const clients_max = 4;
+    /// The authority, the server of the proofs, the bucket, Cloudflare, the public bucket, and a web server.
+    const clients_max = 6;
     /// What asks the DNS has the number after theirs.
     pub const dns_number = clients_max;
     const operations_max = clients_max * (Client.operations_max + Client.sockets_max) + Dns.operations_max;

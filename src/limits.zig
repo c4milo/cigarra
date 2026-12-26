@@ -144,7 +144,7 @@ pub const publish_wait_ms = 2 * time.second_ms;
 /// How long all the work for one proof may take. Name servers show a new record after seconds, and some after minutes.
 /// It ends well before `claim_ms`, when another copy goes on with the order.
 pub const publish_ms_max = 4 * time.minute_ms;
-/// The wait before the name servers are asked again. Each one is twice the last, up to the second value.
+/// The wait before the name servers, or a web server, are asked again. Each one is twice the last, up to the second value.
 pub const proof_look_wait_ms_min = time.second_ms;
 pub const proof_look_wait_ms_max = 15 * time.second_ms;
 /// How often each one is asked at most, also when the clock goes back.
@@ -153,6 +153,13 @@ pub const proof_looks_max = 30;
 pub const name_server_silences_max = 3;
 /// How long a resolver may keep the record of a proof, in seconds. It is the shortest time that Cloudflare takes.
 pub const proof_ttl_seconds = 60;
+/// The requests of one look for a file: the first one, one for each redirect, and one more when nobody answers at an
+/// IPv6 address. Let's Encrypt sends as many (`maxRequests` in Boulder's `va/http.go`).
+pub const file_requests_max = 10;
+/// The longest answer that Let's Encrypt reads, in bytes (`maxResponseSize` there). A proof has about 90.
+pub const file_bytes_max = 128;
+/// How often a web server is asked for a proof, from the first address on. A storage shows a new file at once.
+pub const file_looks_max = 8;
 /// Cloudflare's identifier of a zone, in bytes, and the longest one of a record.
 pub const cloudflare_zone_id_bytes = 32;
 pub const cloudflare_record_id_bytes_max = 32;

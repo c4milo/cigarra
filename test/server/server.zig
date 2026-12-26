@@ -8,6 +8,7 @@ const storage_module = @import("storage");
 const client_host = @import("client_host.zig");
 const Dns = @import("dns.zig").Dns;
 const ChallengeServer = @import("challenge_server.zig").ChallengeServer;
+const ProofFiles = @import("proof_files.zig").ProofFiles;
 
 const AuthorityClient = cigarra.authority.Client;
 const Bucket = client_host.Hosted(cigarra.storage.Client, cigarra.storage.ClientOptions, 2);
@@ -20,7 +21,6 @@ const account_storage_key: cigarra.StorageKey = @splat(2);
 pub const loopback: colibri.client.Address = .init(&.{ 127, 0, 0, 1 }, 0);
 /// A pass waits this long at most, and one scenario has at most so many.
 const pass_wait_ns_max = 100 * std.time.ns_per_ms;
-const passes_max = 20_000;
 
 const Random = struct {
     io: std.Io,
@@ -46,6 +46,8 @@ pub const Wanted = struct {
 };
 
 pub const World = struct {
+    pub const passes_max = 20_000;
+
     io: std.Io,
     random: Random,
     server: Server,
@@ -58,6 +60,9 @@ pub const World = struct {
     /// Takes the place of `challenges` when `has_zone`.
     zone: CloudflareZone,
     has_zone: bool,
+    /// Takes the place of `challenges` when `has_files`.
+    files: ProofFiles,
+    has_files: bool,
     /// Only a check that calls `open_dns` has it.
     dns: Dns,
     loop: client_host.Loop,
@@ -67,6 +72,8 @@ pub const World = struct {
     challenges: ChallengeServer,
     challenges_host: client_host.Host,
     renewer: Renewer,
+    /// The name of the renewer's certificate.
+    name: []const u8,
     reader: cigarra.Reader,
     /// What the test adds to the wall clock, to come to a renewal.
     skipped_ms: Time,
@@ -86,6 +93,7 @@ pub const World = struct {
         world.is_connected = false;
         world.has_bucket = false;
         world.has_zone = false;
+        world.has_files = false;
         world.skipped_ms = 0;
         world.requests = 0;
         try world.loop.init();
@@ -126,7 +134,7 @@ pub const World = struct {
         world.is_connected = false;
     }
 
-    fn stop(world: *World, http: *AuthorityClient.HttpClient) !void {
+    pub fn stop(world: *World, http: *AuthorityClient.HttpClient) !void {
         http.shutdown();
         for (0..passes_max) |_| {
             if (http.stopped()) return;
@@ -138,14 +146,20 @@ pub const World = struct {
     /// The bucket that takes the place of the simulated storage.
     pub const BucketOptions = struct {
         url: []const u8,
-        region: []const u8,
-        access_key_id: []const u8,
-        secret_access_key: []const u8,
+        /// Those of `start_minio` in `servers.sh`.
+        region: []const u8 = "us-east-1",
+        access_key_id: []const u8 = "cigarra-test",
+        secret_access_key: []const u8 = "cigarra-test-secret",
         address: colibri.client.Address = loopback,
     };
 
     pub fn open_bucket(world: *World, options: *const BucketOptions) !void {
-        try world.bucket.init(&world.loop, &.{
+        try world.bucket.init(&world.loop, &world.client_options(options));
+        world.has_bucket = true;
+    }
+
+    pub fn client_options(world: *const World, options: *const BucketOptions) cigarra.storage.ClientOptions {
+        return .{
             .crypto = world.crypto,
             .bucket_url = options.url,
             .region = options.region,
@@ -155,8 +169,7 @@ pub const World = struct {
             .trusted = world.trusted,
             .unix_seconds = world.unix_seconds(),
             .now_ns = world.loop.now_ns(),
-        });
-        world.has_bucket = true;
+        };
     }
 
     pub fn close_bucket(world: *World) !void {
@@ -182,6 +195,23 @@ pub const World = struct {
         world.has_zone = true;
     }
 
+    /// The public bucket that takes the place of `pebble-challtestsrv`. It needs `open_dns` before.
+    pub fn open_files(world: *World, options: *const cigarra.http_challenge.Options, bucket: *const BucketOptions) !void {
+        try world.files.init(world, options, bucket);
+        world.has_files = true;
+    }
+
+    pub fn close_files(world: *World) !void {
+        try world.files.deinit(world);
+        world.has_files = false;
+    }
+
+    /// Asks the DNS. The answer stays until the next question.
+    pub fn ask(world: *World, wanted: *const cigarra.dns_challenge.Ask) !Dns.Outcome {
+        try world.dns.ask(wanted, world.seed());
+        return (try world.wait_for(&world.dns)).outcome;
+    }
+
     pub fn close_zone(world: *World) !void {
         try world.stop(&world.zone.client.http);
         world.zone.client.deinit();
@@ -196,12 +226,9 @@ pub const World = struct {
             .done => return null,
             .failed => |failure| return failure,
             .wait => |until| while (world.now() < until) try world.pass(),
-            .ask => |wanted| {
-                try world.dns.ask(&wanted, world.seed());
-                switch ((try world.wait_for(&world.dns)).outcome) {
-                    .answer => |*answer| publisher.answered(answer, world.now()),
-                    .failure => |*failure| publisher.unanswered(failure, world.now()),
-                }
+            .ask => |wanted| switch (try world.ask(&wanted)) {
+                .answer => |*answer| publisher.answered(answer, world.now()),
+                .failure => |*failure| publisher.unanswered(failure, world.now()),
             },
             .write => |change| {
                 client.write(&change, world.loop.now_ns());
@@ -221,19 +248,22 @@ pub const World = struct {
         if (world.is_connected) wait_ns = world.authority_host.turn(wait_ns);
         if (world.has_bucket) wait_ns = world.bucket.host.turn(wait_ns);
         if (world.has_zone) wait_ns = world.zone.host.turn(wait_ns);
+        if (world.has_files) wait_ns = world.files.turn(wait_ns);
         const count = try loop.rotor.tick(&loop.events, wait_ns);
         for (loop.events[0..count]) |event| switch (client_host.Tag.of(event).client) {
             0 => world.authority_host.complete(event),
             1 => world.challenges_host.complete(event),
             2 => world.bucket.host.complete(event),
             3 => world.zone.host.complete(event),
+            ProofFiles.bucket_number => world.files.bucket.host.complete(event),
+            ProofFiles.web_number => world.files.web_host.complete(event),
             client_host.Loop.dns_number => world.dns.complete(event),
             else => unreachable,
         };
     }
 
     /// What came of the request of a client of the library.
-    fn wait_for(world: *World, client: anytype) !@typeInfo(@TypeOf(client.take_answer(0))).optional.child {
+    pub fn wait_for(world: *World, client: anytype) !@typeInfo(@TypeOf(client.take_answer(0))).optional.child {
         for (0..passes_max) |_| {
             if (client.take_answer(world.loop.now_ns())) |answer| return answer;
             try world.pass();
@@ -311,6 +341,7 @@ pub const World = struct {
     }
 
     pub fn start_renewer(world: *World, wanted: *const Wanted) !void {
+        world.name = wanted.name;
         try world.renewer.init(&.{
             .crypto = &world.crypto,
             .directory_url = world.server.directory_url,
@@ -351,6 +382,10 @@ pub const World = struct {
             world.dns.publisher.publish(proof);
             return if (try world.run_publisher() == null) world.renewer.published() else world.renewer.unpublished();
         }
+        if (world.has_files) {
+            world.files.publisher.publish(world.name, proof);
+            return if (try world.files.run(world) == null) world.renewer.published() else world.renewer.unpublished();
+        }
         try world.challenges.publish(proof, content);
         if (try world.wait_for_challenge_server()) world.renewer.published() else world.renewer.unpublished();
     }
@@ -359,6 +394,11 @@ pub const World = struct {
         if (world.has_zone) {
             world.dns.publisher.remove(proof);
             if (try world.run_publisher() != null) return error.ProofStays;
+            return world.renewer.removed();
+        }
+        if (world.has_files) {
+            world.files.publisher.remove(proof);
+            if (try world.files.run(world) != null) return error.ProofStays;
             return world.renewer.removed();
         }
         try world.challenges.remove(proof);

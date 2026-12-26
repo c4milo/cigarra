@@ -13,6 +13,7 @@ const message = @import("../message.zig");
 const name_module = @import("../name.zig");
 const Text = @import("../text.zig").Text;
 const sealed_key = @import("sealed_key.zig");
+const proof_client = @import("proof_client.zig");
 const storage_client = @import("storage_client.zig");
 
 /// Reads and writes the objects over HTTPS.
@@ -20,6 +21,9 @@ pub const Client = storage_client.Client;
 pub const ClientOptions = storage_client.Options;
 pub const Answer = storage_client.Answer;
 pub const Failure = storage_client.Failure;
+/// Adds and removes the files of an HTTP challenge, in a public bucket of their own.
+pub const ProofClient = proof_client.Client;
+pub const ProofAnswer = proof_client.Answer;
 
 pub const Path = Text(limits.object_path_bytes_max);
 /// What the storage calls the state of an object, such as S3's `ETag`.
