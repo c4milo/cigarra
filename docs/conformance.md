@@ -13,6 +13,9 @@ checks itself in two ways:
   - `zig build boulder-check`: Boulder, the server that Let's Encrypt runs. It enforces its limits
     and gives renewal windows. You start it first, as [`boulder_check.sh`](../test/boulder/boulder_check.sh) says.
 
+`zig build cloudflare-check` gives the proofs to Pebble through a stand-in for Cloudflare, which is ours. So it checks
+the aliases and the lookups against Pebble, and not Cloudflare's own behaviour.
+
 ## Rules and tests
 
 Each test is in `test/`, or beside the code that it names in `src/`. `authority.zig` is the simulated authority: it
@@ -43,6 +46,7 @@ fails the test of each request that breaks a rule of its rows.
 | An authorization that has ended stops the order | RFC 8555 §7.1.6 | `conformance_test.zig` |
 | The proof of `http-01` and of `dns-01` is the one of the RFC | RFC 8555 §8.3, §8.4 | `authority.zig`, Pebble |
 | A token that is not base64url is refused | RFC 8555 §8.3 | `src/challenge/challenge_proof.zig` |
+| An alias of the proof's name is followed, and one of several TXT records can be the proof | RFC 8555 §8.4, RFC 1034 §3.6.2 | `dns_publisher_test.zig`, `cloudflare.zig` |
 | A proof is taken away when the order ends | RFC 8555 §8.3, §8.4 | `renewals.zig` |
 | The chain is read with other line ends and empty lines | RFC 7468 §2 | `conformance_test.zig` |
 | A chain with anything but certificates is refused | RFC 8555 §11.4 | `conformance_test.zig` |

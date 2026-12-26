@@ -59,7 +59,8 @@ authorities speak it too.
 | HTTPS requests to Let's Encrypt | Works with Pebble, step-ca and Boulder |
 | Read and write Amazon S3 and other storages with its API | Works with MinIO. Not tried yet with Amazon S3 |
 | Load the newest certificate on each server | Works with MinIO |
-| Publish the proof in Cloudflare's DNS | Planned. Until then, your program does it |
+| Publish the proof in Cloudflare's DNS | Works with a stand-in for Cloudflare. Not tried yet with Cloudflare itself |
+| Publish the proof in the DNS of another provider | Your program changes the record, and Cigarra looks it up |
 | Serve the proof from a web server | Planned. Until then, your program does it |
 | Certificates from Let's Encrypt itself | Not tried yet |
 
@@ -94,8 +95,8 @@ const cigarra = b.dependency("cigarra", .{ .target = target, .optimize = optimiz
 exe.root_module.addImport("cigarra", cigarra.module("cigarra"));
 ```
 
-Cigarra brings two libraries: [stdx](https://github.com/c4milo/stdx) for its cryptography, and
-[colibri](https://github.com/c4milo/colibri) for HTTPS. If your program uses them too, name the same versions.
+Cigarra brings three libraries: [stdx](https://github.com/c4milo/stdx) for its cryptography,
+[colibri](https://github.com/c4milo/colibri) for HTTPS, and [cocuyo](https://github.com/c4milo/cocuyo) for the DNS. If your program uses them too, name the same versions.
 
 ## Keep a certificate valid
 
@@ -141,7 +142,7 @@ switch (renewer.next(now)) {
 | `wait` | Waits until this time | `next` |
 | `rest` | The same. There is nothing to do, or `rest.trouble` says what is wrong | `next` |
 
-Look a proof up before you answer `published`. A proof that Let's Encrypt cannot find counts against a limit, and your
+If you publish a proof in your own way, look it up before you answer `published`. A proof that Let's Encrypt cannot find counts against a limit, and your
 own lookup does not.
 
 ### Send the requests
@@ -169,6 +170,73 @@ if (client.take_answer(now_ns)) |answer| switch (answer) {
     .lost => renewer.lost(now),
 };
 ```
+
+### Publish the proof in the DNS
+
+A `dns_challenge.Publisher` does the `publish` and `remove` steps of a DNS challenge. It finds the zone of the name,
+asks for the new record, and then looks at the name servers of the zone until each one shows it. A name server that
+never answers is left out, and after 4 minutes the publisher gives up. Like the renewer, it says what to do next and
+waits for what came of it:
+
+```zig
+// Once. `resolvers` is a configuration of cocuyo, such as the one that it reads from /etc/resolv.conf.
+var publisher: cigarra.dns_challenge.Publisher = .init(&.{ .resolvers = &resolvers });
+
+// For each `publish` and each `remove`.
+if (is_removal) publisher.remove(proof) else publisher.publish(proof);
+
+switch (publisher.next(now)) {
+    .ask => |ask| {}, // Ask the DNS with cocuyo. Then call `answered` or `unanswered`.
+    .write => |change| cloudflare.write(&change, now_ns), // See below.
+    .wait => |until| {}, // Call `next` again at this time.
+    .done => if (is_removal) renewer.removed() else renewer.published(),
+    .failed => |failure| {
+        log(failure); // Why, for a person. A proof that stays in the DNS does no harm.
+        if (is_removal) renewer.removed() else renewer.unpublished();
+    },
+}
+```
+
+`cigarra.cloudflare.Client` does the `write` step in a zone of Cloudflare. It works like the client above:
+
+```zig
+// Once.
+try cloudflare.init(&.{
+    .crypto = crypto,
+    .zone_name = "example.com",
+    .zone_id = zone_id, // On the overview page of the zone.
+    .token = token, // An API token with the permission "DNS Write" for this zone alone.
+    .addresses = &cloudflare_addresses, // Those of api.cloudflare.com, each with port 0.
+    .trusted = trusted,
+    .user_agent = "example/1.0",
+    .unix_seconds = unix_seconds,
+    .now_ns = now_ns,
+});
+
+// After each turn of the loop, and at `cloudflare.wake_time()`.
+if (cloudflare.take_answer(now_ns)) |answer| switch (answer) {
+    .written => publisher.written(),
+    .refused => publisher.refused(), // It holds the status and the number of the error, for your log.
+    .unwritten => publisher.unwritten(now),
+};
+```
+
+For another DNS provider, make the change with its own API, and answer in the same way.
+
+**Keep the proofs in a zone of their own.** A token that can change a zone can change every record in it, also those
+of your website. So make a second zone for the proofs alone, such as `example-proofs.com`, and add one record to the
+first zone by hand:
+
+```text
+_acme-challenge.example.com.  CNAME  example-com.example-proofs.com.
+```
+
+The publisher follows that alias, as Let's Encrypt does. The token then needs no access to your first zone, which can
+be at any provider. Give each name an alias of its own.
+
+A program that crashes can leave a proof in the zone. It does no harm, and you can delete it.
+
+[`test/server/dns.zig`](test/server/dns.zig) shows how to run cocuyo on the loop.
 
 ### Read and write the storage
 
@@ -302,6 +370,9 @@ says what to do. After a crash, give the saved account, order and key to `init`,
   Let's Encrypt runs. You start Boulder first.
 - `zig build minio-check` keeps the certificates of Pebble in [MinIO](https://github.com/minio/minio), a storage with
   Amazon S3's API, and reads them as a server does.
+- `zig build cloudflare-check` proves names to Pebble through a program that stands in for Cloudflare. It loses an
+  answer, gives an error in place of another, and has a name server that is a second late. It is written from
+  Cloudflare's documentation, so it cannot show that Cloudflare works that way.
 - [docs/conformance.md](docs/conformance.md) lists the rules of the ACME standards that Cigarra follows, and what checks each one.
 
 No test asks Let's Encrypt for anything.

@@ -4,6 +4,7 @@
 const std = @import("std");
 const colibri = @import("colibri");
 const rotor = @import("rotor");
+const Dns = @import("dns.zig").Dns;
 
 /// The type of each client of a check.
 const Client = @import("cigarra").authority.Client.HttpClient;
@@ -21,9 +22,11 @@ pub const Tag = packed struct(u32) {
 };
 
 pub const Loop = struct {
-    /// The authority, the server of the proofs, and the bucket.
-    const clients_max = 3;
-    const operations_max = clients_max * (Client.operations_max + Client.sockets_max);
+    /// The authority, the server of the proofs, the bucket, and Cloudflare.
+    const clients_max = 4;
+    /// What asks the DNS has the number after theirs.
+    pub const dns_number = clients_max;
+    const operations_max = clients_max * (Client.operations_max + Client.sockets_max) + Dns.operations_max;
     const options: rotor.Loop.Options = .{ .operations = operations_max };
 
     memory: [rotor.Loop.memory_bytes(&options)]u8 align(rotor.memory_alignment),
@@ -69,6 +72,19 @@ pub const Host = struct {
         host.client.complete(&completion, host.sockets.loop.now_ns());
     }
 };
+
+/// A client of the library with its host.
+pub fn Hosted(comptime LibraryClient: type, comptime Options: type, comptime client_number: u8) type {
+    return struct {
+        client: LibraryClient,
+        host: Host,
+
+        pub fn init(hosted: *@This(), loop: *Loop, options: *const Options) !void {
+            try hosted.client.init(options);
+            hosted.host = .{ .client = &hosted.client.http, .sockets = .{ .loop = loop, .client_number = client_number } };
+        }
+    };
+}
 
 /// The sockets of one client. Its numbers for them are the places here.
 pub const Sockets = struct {

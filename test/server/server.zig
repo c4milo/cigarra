@@ -1,15 +1,17 @@
 //! A program that keeps certificates valid, with a real ACME server that a script started. The storage is the
-//! simulated one, or a bucket. `pebble-challtestsrv` gives the proofs to the server.
+//! simulated one, or a bucket. `pebble-challtestsrv` gives the proofs to the server, or a zone of Cloudflare does.
 const std = @import("std");
 const cigarra = @import("cigarra");
 const colibri = @import("colibri");
 const stdx = @import("stdx");
 const storage_module = @import("storage");
 const client_host = @import("client_host.zig");
-const Bucket = @import("bucket.zig").Bucket;
+const Dns = @import("dns.zig").Dns;
 const ChallengeServer = @import("challenge_server.zig").ChallengeServer;
 
 const AuthorityClient = cigarra.authority.Client;
+const Bucket = client_host.Hosted(cigarra.storage.Client, cigarra.storage.ClientOptions, 2);
+const CloudflareZone = client_host.Hosted(cigarra.cloudflare.Client, cigarra.cloudflare.ClientOptions, 3);
 const Renewer = cigarra.Renewer;
 const Time = cigarra.time.Time;
 
@@ -53,6 +55,11 @@ pub const World = struct {
     /// Takes the place of `storage` when `has_bucket`.
     bucket: Bucket,
     has_bucket: bool,
+    /// Takes the place of `challenges` when `has_zone`.
+    zone: CloudflareZone,
+    has_zone: bool,
+    /// Only a check that calls `open_dns` has it.
+    dns: Dns,
     loop: client_host.Loop,
     authority: AuthorityClient,
     authority_host: client_host.Host,
@@ -78,6 +85,7 @@ pub const World = struct {
         world.storage = .{ .arena = arena };
         world.is_connected = false;
         world.has_bucket = false;
+        world.has_zone = false;
         world.skipped_ms = 0;
         world.requests = 0;
         try world.loop.init();
@@ -90,7 +98,7 @@ pub const World = struct {
         return std.Io.Clock.real.now(world.io).toMilliseconds();
     }
 
-    fn unix_seconds(world: *const World) u64 {
+    pub fn unix_seconds(world: *const World) u64 {
         return @intCast(@divFloor(world.unix_ms(), cigarra.time.second_ms));
     }
 
@@ -157,16 +165,69 @@ pub const World = struct {
         world.has_bucket = false;
     }
 
+    fn seed(world: *World) u64 {
+        var bytes: [8]u8 = undefined;
+        world.random.fill(&bytes);
+        return @bitCast(bytes);
+    }
+
+    /// The resolvers of the program, once for all its zones.
+    pub fn open_dns(world: *World, options: *const cigarra.dns_challenge.Options) !void {
+        try world.dns.init(&world.loop, options, world.seed());
+    }
+
+    /// The zone that takes the place of `pebble-challtestsrv`. It needs `open_dns` before.
+    pub fn open_zone(world: *World, options: *const cigarra.cloudflare.ClientOptions) !void {
+        try world.zone.init(&world.loop, options);
+        world.has_zone = true;
+    }
+
+    pub fn close_zone(world: *World) !void {
+        try world.stop(&world.zone.client.http);
+        world.zone.client.deinit();
+        world.has_zone = false;
+    }
+
+    /// Does what the publisher asks. Returns why it failed, or null when the change is done.
+    pub fn run_publisher(world: *World) !?cigarra.dns_challenge.Failure {
+        const publisher = &world.dns.publisher;
+        const client = &world.zone.client;
+        for (0..passes_max) |_| switch (publisher.next(world.now())) {
+            .done => return null,
+            .failed => |failure| return failure,
+            .wait => |until| while (world.now() < until) try world.pass(),
+            .ask => |wanted| {
+                try world.dns.ask(&wanted, world.seed());
+                switch ((try world.wait_for(&world.dns)).outcome) {
+                    .answer => |*answer| publisher.answered(answer, world.now()),
+                    .failure => |*failure| publisher.unanswered(failure, world.now()),
+                }
+            },
+            .write => |change| {
+                client.write(&change, world.loop.now_ns());
+                switch (try world.wait_for(client)) {
+                    .written => publisher.written(),
+                    .refused => publisher.refused(),
+                    .unwritten => publisher.unwritten(world.now()),
+                }
+            },
+        };
+        return error.TooManySteps;
+    }
+
     pub fn pass(world: *World) !void {
         const loop = &world.loop;
         var wait_ns = world.challenges_host.turn(pass_wait_ns_max);
         if (world.is_connected) wait_ns = world.authority_host.turn(wait_ns);
         if (world.has_bucket) wait_ns = world.bucket.host.turn(wait_ns);
+        if (world.has_zone) wait_ns = world.zone.host.turn(wait_ns);
         const count = try loop.rotor.tick(&loop.events, wait_ns);
         for (loop.events[0..count]) |event| switch (client_host.Tag.of(event).client) {
             0 => world.authority_host.complete(event),
             1 => world.challenges_host.complete(event),
             2 => world.bucket.host.complete(event),
+            3 => world.zone.host.complete(event),
+            client_host.Loop.dns_number => world.dns.complete(event),
             else => unreachable,
         };
     }
@@ -258,11 +319,20 @@ pub const World = struct {
     }
 
     fn do_publish(world: *World, proof: *const cigarra.challenge.Proof, content: []const u8) !void {
+        if (world.has_zone) {
+            world.dns.publisher.publish(proof);
+            return if (try world.run_publisher() == null) world.renewer.published() else world.renewer.unpublished();
+        }
         try world.challenges.publish(proof, content);
         if (try world.wait_for_challenge_server()) world.renewer.published() else world.renewer.unpublished();
     }
 
     fn do_remove(world: *World, proof: *const cigarra.challenge.Proof) !void {
+        if (world.has_zone) {
+            world.dns.publisher.remove(proof);
+            if (try world.run_publisher() != null) return error.ProofStays;
+            return world.renewer.removed();
+        }
         try world.challenges.remove(proof);
         if (!try world.wait_for_challenge_server()) return error.ProofStays;
         world.renewer.removed();

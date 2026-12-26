@@ -30,8 +30,8 @@ cigarra is an ACME client library in Zig 0.16. It is a general product: it names
 
 - Use stdx before Zig's `std`. The simulated authority of `test/` uses `std` for its cryptography and JSON on purpose, so
   that no test checks the library with itself.
-- Package the code by domain: `account`, `authority`, `certificate`, `challenge`, `issuance`, `ledger`,
-  `order`, `reader`, `renewal`, `renewer`, `storage`.
+- Package the code by domain: `account`, `authority`, `certificate`, `challenge`, `cloudflare`, `dns_challenge`,
+  `issuance`, `ledger`, `order`, `reader`, `renewal`, `renewer`, `storage`.
 - A function and a `test` block have a cognitive complexity of 15 or less. Split it, and never raise the limit.
 - A hand-written file has 500 lines or fewer.
 - A name says what the thing is, and does not repeat the module that it is read through.
@@ -41,7 +41,7 @@ cigarra is an ACME client library in Zig 0.16. It is a general product: it names
   says why. It names no AI tool.
 - Run `zig build test` before each commit. Run `zig build pebble-check step-ca-check` too when you change what a request
   holds, how an answer is read, or `src/authority/`. Run `zig build minio-check` when you change `src/storage/` or
-  `src/reader/`.
+  `src/reader/`, and `zig build cloudflare-check` when you change `src/dns_challenge/` or `src/cloudflare/`.
 
 ## Ask before
 
