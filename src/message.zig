@@ -74,6 +74,12 @@ pub fn is_base64url(text: []const u8) bool {
     return true;
 }
 
+/// Two parts in base64url with a dot between them.
+pub fn is_base64url_pair(text: []const u8) bool {
+    const dot = std.mem.indexOfScalar(u8, text, '.') orelse return false;
+    return is_base64url(text[0..dot]) and is_base64url(text[dot + 1 ..]);
+}
+
 test "a URL that is not HTTPS, or that could end a line, is refused" {
     try std.testing.expectEqualStrings("https://a.test/1", (try read_url("https://a.test/1")).slice());
     for ([_][]const u8{ "", "https://", "http://a.test/", "https://a.test/\r\nX: 1", "https://a.test/a b", "https://a.test/" ++ "a" ** limits.url_bytes_max }) |text| {

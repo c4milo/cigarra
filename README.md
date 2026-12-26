@@ -138,7 +138,7 @@ switch (renewer.next(now)) {
 | `write` | Writes this object, if its condition holds | `written`, `refused` when the condition does not hold, or `unwritten` when you cannot know |
 | `send` | Sends this request to Let's Encrypt | `received`, or `lost` when no answer came |
 | `publish` | Publishes the proof, and looks it up as Let's Encrypt will | `published`, or `unpublished` when it does not appear |
-| `remove` | Takes the proof away | `removed` |
+| `remove` | Takes the proof away | `removed`, also when it was not there, or `not_removed` when that failed |
 | `wait` | Waits until this time | `next` |
 | `rest` | The same. There is nothing to do, or `rest.trouble` says what is wrong | `next` |
 
@@ -191,8 +191,8 @@ switch (publisher.next(now)) {
     .wait => |until| {}, // Call `next` again at this time.
     .done => if (is_removal) renewer.removed() else renewer.published(),
     .failed => |failure| {
-        log(failure); // Why, for a person. A proof that stays in the DNS does no harm.
-        if (is_removal) renewer.removed() else renewer.unpublished();
+        log(failure); // Why, for a person.
+        if (is_removal) renewer.not_removed(now) else renewer.unpublished();
     },
 }
 ```
@@ -234,7 +234,10 @@ _acme-challenge.example.com.  CNAME  example-com.example-proofs.com.
 The publisher follows that alias, as Let's Encrypt does. The token then needs no access to your first zone, which can
 be at any provider. Give each name an alias of its own.
 
-A program that crashes can leave a proof in the zone. It does no harm, and you can delete it.
+The renewer takes each proof away, also after a crash: it writes a proof to the ledger before it is published, so the
+next run or another copy finds it there. When the DNS provider fails, the renewer tries again an hour later. A proof
+can still stay when you delete the ledger, when no renewer runs for that name again, or when the provider refuses for
+so long that more than 4 proofs wait. It does no harm, and you can delete it.
 
 [`test/server/dns.zig`](test/server/dns.zig) shows how to run cocuyo on the loop.
 
@@ -336,7 +339,8 @@ Most failures end by themselves: Cigarra tries again later. Call `renewer.report
 | `number_taken` | Somebody put a certificate where the new one belongs. Move it away. |
 | `clock_wrong` | A copy with a wrong clock wrote to the ledger. Correct the clock, and then delete the ledger. |
 
-You can delete the ledger without harm to the certificate in use. The renewer then orders one new certificate.
+You can delete the ledger without harm to the certificate in use. The renewer then orders one new certificate, and no
+longer knows of a proof that waits to be taken away.
 
 ## The limits
 

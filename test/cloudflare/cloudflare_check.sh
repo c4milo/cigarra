@@ -26,7 +26,7 @@ wait_for_ports 14000 9443
 cat "$pebble_folder/test/certs/pebble.minica.pem" "$work/root.pem" >"$work/trusted.pem"
 "$program" "$work/trusted.pem"
 
-# Each proof is taken away in the end.
+# Each proof is taken away in the end, and so is the one of a program that crashed.
 for zone in 0123456789abcdef0123456789abcdef fedcba9876543210fedcba9876543210; do
   records=$(curl --silent --show-error --fail --noproxy '*' --cacert "$work/root.pem" --resolve api.cloudflare.test:9443:127.0.0.1 \
     --header "authorization: Bearer test-token" "https://api.cloudflare.test:9443/client/v4/zones/$zone/dns_records")

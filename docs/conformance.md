@@ -47,7 +47,7 @@ fails the test of each request that breaks a rule of its rows.
 | The proof of `http-01` and of `dns-01` is the one of the RFC | RFC 8555 §8.3, §8.4 | `authority.zig`, Pebble |
 | A token that is not base64url is refused | RFC 8555 §8.3 | `src/challenge/challenge_proof.zig` |
 | An alias of the proof's name is followed, and one of several TXT records can be the proof | RFC 8555 §8.4, RFC 1034 §3.6.2 | `dns_publisher_test.zig`, `cloudflare.zig` |
-| A proof is taken away when the order ends | RFC 8555 §8.3, §8.4 | `renewals.zig` |
+| A proof is taken away when the order ends | RFC 8555 §8.3, §8.4 | `renewals.zig`, `proof_removal_test.zig`, `copies.zig` |
 | The chain is read with other line ends and empty lines | RFC 7468 §2 | `conformance_test.zig` |
 | A chain with anything but certificates is refused | RFC 8555 §11.4 | `conformance_test.zig` |
 | A profile that the directory does not list is not asked for | draft-ietf-acme-profiles-03 §4 | `conformance_test.zig`, `directory_changed_test.zig` |

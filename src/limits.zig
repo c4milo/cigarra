@@ -114,6 +114,11 @@ pub const order_age_ms_max = 2 * time.day_ms;
 /// How long a copy of the program may work before another one takes over. It saves time and no more: the
 /// conditions of the writes keep two copies apart.
 pub const claim_ms = 10 * time.minute_ms;
+/// The proofs of one certificate that wait to be taken away. When there is one more, the oldest is forgotten, so a
+/// provider that takes none away never stops a renewal.
+pub const proofs_max = 4;
+/// The wait after a proof could not be taken away, before the next try.
+pub const removal_wait_ms = time.hour_ms;
 /// The rest after the storage or the authority's directory failed, and after a trouble that a person must end.
 pub const trouble_wait_ms = time.minute_ms;
 pub const person_wait_ms = time.hour_ms;

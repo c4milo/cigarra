@@ -295,3 +295,9 @@ test "a resolver or a provider that fails for a moment is asked again" {
     try world.expect_failure(.change_refused);
     try testing.expectEqual(1, world.writes);
 }
+
+test "a proof that is a file is not looked for in the DNS" {
+    var publisher: Publisher = .init(&.{ .resolvers = &World.resolvers });
+    publisher.remove(&.of_content("a.test", &try .from("token.thumbprint")));
+    try testing.expectEqualDeep(dns_publisher.Step{ .failed = .not_a_record }, publisher.next(0));
+}

@@ -1,7 +1,9 @@
 //! What a renewer does about its certificate: it looks at the ledger, asks when to renew, and runs each issuance.
+const limits = @import("../limits.zig");
 const message = @import("../message.zig");
 const Time = @import("../time.zig").Time;
 const authority_directory = @import("../authority/authority_directory.zig");
+const challenge_proof = @import("../challenge/challenge_proof.zig");
 const issuance_module = @import("../issuance/issuance.zig");
 const ledger_module = @import("../ledger/ledger.zig");
 const renewal_plan = @import("../renewal/renewal_plan.zig");
@@ -15,8 +17,18 @@ const Step = renewer_module.Step;
 /// Chooses what to do from the ledger that was read last. Another copy may have changed it since, and then the
 /// first write is refused.
 pub fn choose(renewer: *Renewer, now: Time) void {
+    // This copy was slow: another one ended the order and took its proof away, and then this one published it.
+    if (renewer.proof) |*proof| if (!renewer.ledger.has_proof(&proof.content)) {
+        renewer.state = .removing;
+        return;
+    };
     const work = ledger_module.decide(&renewer.ledger, &renewer.holder, now);
     if (work == .rest) return renewer.rest_until(.{ .until = work.rest }, now);
+    if (work == .remove_proof) {
+        renewer.proof = .of_content(renewer.options.name, &renewer.ledger.proofs.slice()[0]);
+        renewer.state = .removing;
+        return;
+    }
     if (work == .clock_wrong) return renewer.stop_with(.clock_wrong, now);
     if (renewer.directory == null or renewer.directory.?.is_old(now)) {
         renewer.state = .directory_read;
@@ -79,12 +91,43 @@ pub fn go_on(renewer: *Renewer, now: Time) void {
             renewer.issuance.saved();
             renewer.state = .issuing;
         },
-        // The authority may still look for the proof of an order that goes on.
-        .finish, .fail => if (renewer.proof != null and !renewer.ledger.has_order()) {
-            renewer.end_issuance();
-            renewer.state = .removing;
-        } else renewer.read_ledger(),
+        .save_proof => renewer.state = .issuing,
+        .remove_proof => {
+            renewer.proof = null;
+            choose(renewer, now);
+        },
+        .finish, .fail => renewer.read_ledger(),
     }
+}
+
+/// Publishes a proof once the ledger holds it.
+fn publish(renewer: *Renewer, proof: *const challenge_proof.Proof, now: Time) Step {
+    if (renewer.ledger.has_proof(&proof.content)) {
+        renewer.proof = proof.*;
+        return .{ .publish = &renewer.proof.? };
+    }
+    var changed = renewer.ledger.next(&renewer.holder);
+    changed.save_proof(&proof.content, now);
+    renewer_storage.write_ledger(renewer, &changed, .save_proof);
+    return renewer_storage.write(renewer);
+}
+
+pub fn removed(renewer: *Renewer) void {
+    const content = &renewer.proof.?.content;
+    if (!renewer.ledger.has_proof(content)) {
+        renewer.proof = null;
+        return renewer.read_ledger();
+    }
+    var changed = renewer.ledger.next(&renewer.holder);
+    changed.forget_proof(content);
+    renewer_storage.write_ledger(renewer, &changed, .remove_proof);
+}
+
+/// The ledger keeps the proof for a later try, also one that it did not hold.
+pub fn not_removed(renewer: *Renewer, now: Time) void {
+    var changed = renewer.ledger.next(&renewer.holder);
+    changed.keep_proof(&renewer.proof.?.content, now);
+    renewer_storage.write_ledger(renewer, &changed, .remove_proof);
 }
 
 fn begin_issuance(renewer: *Renewer) error{ KeyUnreadable, UrlInvalid }!void {
@@ -121,10 +164,7 @@ pub fn step(renewer: *Renewer, now: Time) Step {
     switch (renewer.issuance.next(now)) {
         .send => |request| return .{ .send = request },
         .wait => |until| return .{ .wait = until },
-        .publish => |proof| {
-            renewer.proof = proof.*;
-            return .{ .publish = &renewer.proof.? };
-        },
+        .publish => |proof| return publish(renewer, proof, now),
         .save_account => |url| renewer_storage.write_account_url(renewer, url),
         .save_order => |url| save_order(renewer, url, now),
         .save_key => |key| save_key(renewer, key, now),

@@ -35,6 +35,7 @@ test "a copy that crashes at any turn leaves enough for the next one" {
             try testing.expectEqual(before + 1, world.authority.certificates_made);
             try testing.expectEqual(before + 1, world.authority.orders.items.len);
             try testing.expectEqual(1, world.authority.accounts.items.len);
+            try testing.expectEqual(0, world.proofs.count());
             if (is_past_the_end) break;
         }
         try testing.expect(at > 60 and at < places_max);
@@ -84,6 +85,9 @@ fn run_copies(seed: u64) !void {
     try testing.expect(has_certificate);
     try testing.expectEqual(1, world.authority.accounts.items.len);
     try testing.expect(world.authority.certificates_made >= 3 and world.authority.certificates_made <= 5);
+    // Once each copy has done its work, no proof is left.
+    try world.run_until(start + 73 * day);
+    try testing.expectEqual(0, world.proofs.count());
 }
 
 test "three copies at once share the work" {

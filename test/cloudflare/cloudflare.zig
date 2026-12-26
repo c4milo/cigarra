@@ -30,6 +30,7 @@ pub fn main(process: std.process.Init) !void {
     try world.open_dns(&.{ .resolvers = &resolvers, .name_server_port = 8054 });
     try open(world, &direct_zone);
     try world.get_and_renew(&.{ .name = "id.direct.test", .profile = "default" }, 70 * cigarra.time.day_ms);
+    try world.crash_with_proof(&.{ .name = "id.crash.direct.test", .profile = "default" });
     // A wildcard there is an alias of a website, and not of the proof.
     try world.get_and_renew(&.{ .name = "id.wild.direct.test", .profile = "default" }, 70 * cigarra.time.day_ms);
     try world.close_zone();

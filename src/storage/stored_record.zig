@@ -39,6 +39,36 @@ pub fn Times(comptime count_max: usize) type {
     };
 }
 
+/// The last `count_max` texts of something, the newest last. The oldest one goes when there is no more space.
+pub fn Texts(comptime count_max: usize, comptime Item: type) type {
+    return struct {
+        const Self = @This();
+
+        texts: [count_max]Item = @splat(.{}),
+        len: usize = 0,
+
+        pub fn slice(self: *const Self) []const Item {
+            return self.texts[0..self.len];
+        }
+
+        pub fn add(self: *Self, item: Item) void {
+            if (self.len == count_max) self.remove(0);
+            self.texts[self.len] = item;
+            self.len += 1;
+        }
+
+        pub fn index_of(self: *const Self, text: []const u8) ?usize {
+            for (self.slice(), 0..) |*item, index| if (std.mem.eql(u8, item.slice(), text)) return index;
+            return null;
+        }
+
+        pub fn remove(self: *Self, index: usize) void {
+            std.mem.copyForwards(Item, self.texts[index .. self.len - 1], self.texts[index + 1 .. self.len]);
+            self.len -= 1;
+        }
+    };
+}
+
 /// Writes each field that has a value.
 pub fn write(out: []u8, record: anytype, features: stdx.platform.CpuFeatures) error{TooLong}![]const u8 {
     var writer: TextWriter = .init(out, .text, features);
@@ -61,13 +91,21 @@ fn write_member(writer: *TextWriter, name: []const u8, value: anytype) !void {
         .bool => try writer.member_boolean(name, value.*),
         .int => |int| if (int.signedness == .signed) try writer.member_signed(name, value.*) else try writer.member_unsigned(name, value.*),
         .@"enum" => try writer.member_string(name, @tagName(value.*)),
-        .@"struct" => if (@hasField(Value, "times")) {
-            try writer.member_begin_array(name);
-            for (value.slice()) |time| try writer.signed(time);
-            try writer.end_array();
-        } else if (!value.is_empty()) try writer.member_string(name, value.slice()),
+        .@"struct" => try write_struct(writer, name, value),
         else => comptime unreachable,
     }
+}
+
+/// Writes a text or a list that is not empty. Only a list of times is written when it is empty.
+fn write_struct(writer: *TextWriter, name: []const u8, value: anytype) !void {
+    const Value = @TypeOf(value.*);
+    if (!@hasField(Value, "times") and !@hasField(Value, "texts")) {
+        return if (value.is_empty()) {} else writer.member_string(name, value.slice());
+    }
+    if (@hasField(Value, "texts") and value.len == 0) return;
+    try writer.member_begin_array(name);
+    for (value.slice()) |*item| if (@hasField(Value, "times")) try writer.signed(item.*) else try writer.string(item.slice());
+    try writer.end_array();
 }
 
 /// Reads a record that `write` made.
@@ -100,12 +138,21 @@ fn read_value(comptime Value: type, place: *Value, value: json_walk.Value) error
         .bool => place.* = if (value == .boolean) value.boolean else return error.RecordUnreadable,
         .int => place.* = try read_number(Value, value),
         .@"enum" => place.* = std.meta.stringToEnum(Value, try read_string(value)) orelse return error.RecordUnreadable,
-        .@"struct" => if (@hasField(Value, "times")) {
-            if (place.len == place.times.len) return error.RecordUnreadable;
-            place.add(try read_number(Time, value));
-        } else place.set(try read_string(value)) catch return error.RecordUnreadable,
+        .@"struct" => try read_struct(Value, place, value),
         else => comptime unreachable,
     }
+}
+
+/// Reads a text, or the next item of a list.
+fn read_struct(comptime Value: type, place: *Value, value: json_walk.Value) error{RecordUnreadable}!void {
+    if (@hasField(Value, "times")) {
+        if (place.len == place.times.len) return error.RecordUnreadable;
+        return place.add(try read_number(Time, value));
+    }
+    const text = try read_string(value);
+    if (!@hasField(Value, "texts")) return place.set(text) catch error.RecordUnreadable;
+    if (place.len == place.texts.len) return error.RecordUnreadable;
+    place.add(@TypeOf(place.texts[0]).from(text) catch return error.RecordUnreadable);
 }
 
 fn read_string(value: json_walk.Value) error{RecordUnreadable}![]const u8 {
@@ -129,6 +176,7 @@ const Example = struct {
     kind: ?enum { small, large } = null,
     is_new: bool = false,
     orders: Times(2) = .{},
+    names: Texts(2, Text(8)) = .{},
 };
 
 test "a record comes back as it was" {
@@ -164,6 +212,9 @@ test "a record that this version does not know to its end is refused" {
         "{\"format\":1,\"kind\":\"huge\"}",
         "{\"format\":1,\"is_new\":1}",
         "{\"format\":1,\"orders\":[1,2,3]}",
+        "{\"format\":1,\"names\":[\"a\",\"b\",\"c\"]}",
+        "{\"format\":1,\"names\":[\"123456789\"]}",
+        "{\"format\":1,\"names\":[1]}",
         "{\"format\":1",
     }) |body| try testing.expectError(error.RecordUnreadable, read(Example, body, .target()));
 }
@@ -174,4 +225,17 @@ test "one more time is allowed when the oldest is a period old" {
     times.add(1);
     times.add(4);
     try testing.expectEqual(11, times.next_free(10));
+}
+
+test "a list of texts keeps the last ones, and comes back in its order" {
+    var example: Example = .{};
+    for ([_][]const u8{ "a", "b", "c" }) |name| example.names.add(try .from(name));
+    var out: [256]u8 = undefined;
+    const body = try write(&out, &example, .target());
+    try testing.expectEqualStrings("{\"format\":1,\"is_new\":false,\"orders\":[],\"names\":[\"b\",\"c\"]}", body);
+    var back = try read(Example, body, .target());
+    try testing.expectEqual(1, back.names.index_of("c").?);
+    try testing.expectEqual(null, back.names.index_of("a"));
+    back.names.remove(0);
+    try testing.expectEqualStrings("c", back.names.slice()[0].slice());
 }

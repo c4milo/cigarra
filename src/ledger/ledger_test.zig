@@ -146,9 +146,50 @@ test "the largest ledger fits in its object, and comes back" {
     ledger.save_key(&.{ .len = ledger.key.bytes.len, .bytes = @splat('k') }, start);
     ledger.finish(&.{ .not_before = start, .not_after = start + day, .id = .{ .len = limits.certificate_id_bytes_max, .bytes = @splat('i') } });
     ledger.order = .{ .len = limits.url_bytes_max, .bytes = @splat('u') };
+    for (0..limits.proofs_max) |_| ledger.proofs.add(.{ .len = ledger.proofs.texts[0].bytes.len, .bytes = @splat('p') });
+    ledger.remove_proofs_at = start;
     ledger.owner = .{ .len = limits.owner_bytes_max, .bytes = @splat('o') };
     ledger.reason = .challenge_not_offered;
     var out: [limits.object_bytes_max]u8 = undefined;
     const body = try stored_record.write(&out, &ledger, .target());
     try testing.expectEqualDeep(ledger, try stored_record.read(Ledger, body, .target()));
+}
+
+test "the proof of an order that ended goes before other work, and one that stays does not stop a renewal" {
+    var ledger = try with_order(start);
+    ledger.save_proof(&try .from("digest"), start);
+    try testing.expectEqual(.go_on, decide(&ledger, &mine, start));
+    ledger.fail(&.{ .reason = .challenge_failed }, start);
+    try testing.expectEqual(.remove_proof, decide(&ledger, &other, start));
+    ledger.keep_proof(&try .from("digest"), start);
+    try testing.expectEqual(start + minute, decide(&ledger, &mine, start).rest);
+    try testing.expectEqual(.order, decide(&ledger, &mine, start + minute));
+    try testing.expectEqual(.remove_proof, decide(&ledger, &mine, start + hour));
+    ledger.finish(&.{ .not_before = start, .not_after = start + 45 * day, .id = .{} });
+    ledger.renew_at = start + 30 * day;
+    ledger.ask_at = start + day;
+    try testing.expectEqual(start + hour, decide(&ledger, &mine, start).rest);
+    // No right clock wrote this time.
+    ledger.remove_proofs_at = start + 3 * hour;
+    try testing.expectEqual(.remove_proof, decide(&ledger, &mine, start));
+    ledger.forget_proof(&try .from("digest"));
+    try testing.expectEqual(start + day, decide(&ledger, &mine, start).rest);
+}
+
+test "a proof that stays goes behind the others, and the oldest of too many is forgotten" {
+    var ledger = try with_order(start);
+    for ([_][]const u8{ "a", "b", "c", "d" }) |content| ledger.save_proof(&try .from(content), start);
+    ledger.keep_proof(&try .from("a"), start);
+    try testing.expectEqualStrings("b", ledger.proofs.slice()[0].slice());
+    ledger.save_proof(&try .from("e"), start);
+    try testing.expect(!ledger.has_proof(&try .from("b")));
+    for ([_][]const u8{ "c", "d", "a", "e" }) |content| try testing.expect(ledger.has_proof(&try .from(content)));
+}
+
+test "a proof that could not be one is refused" {
+    var ledger = try with_order(start);
+    ledger.save_proof(&try .from("token.thumbprint"), start);
+    try testing.expect(ledger.is_whole());
+    ledger.proofs.add(try .from("../account.a"));
+    try testing.expect(!ledger.is_whole());
 }
