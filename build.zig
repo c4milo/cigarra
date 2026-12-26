@@ -6,6 +6,7 @@
 //! - `zig build minio-check` keeps the certificates of Pebble in MinIO, a server with Amazon S3's API. It needs Go too.
 //! - `zig build cloudflare-check` proves names to Pebble through a stand-in for Cloudflare. It needs Python 3 too.
 //! - `zig build http-challenge-check` proves names to Pebble with files in MinIO. It needs Go and Python 3 too.
+//! - `zig build dns-responder-check` asks the DNS responder with BIND's `dig`.
 //! - `zig build boulder-check` gets certificates from Boulder, Let's Encrypt's own server, which must run already.
 //! - `zig build lets-encrypt-check` gets a certificate from Let's Encrypt's staging environment, with a proof in a real
 //!   zone of Cloudflare. It needs the settings that `test/lets_encrypt/lets_encrypt_check.sh` names.
@@ -80,6 +81,7 @@ fn add_server_checks(b: *std.Build, cigarra: *std.Build.Module, cocuyo_rotor: *s
         .{ "minio", "minio-check", "Keep the certificates of Pebble in MinIO, a server with Amazon S3's API" },
         .{ "cloudflare", "cloudflare-check", "Prove names to Pebble through a stand-in for Cloudflare's API and its name servers" },
         .{ "http_challenge", "http-challenge-check", "Prove names to Pebble with files in a public bucket of MinIO" },
+        .{ "dns_responder", "dns-responder-check", "Ask the DNS responder with BIND's dig" },
         .{ "boulder", "boulder-check", "Get certificates from a Boulder that runs, Let's Encrypt's own server" },
         .{ "lets_encrypt", "lets-encrypt-check", "Get a certificate from Let's Encrypt's staging environment, through a real zone of Cloudflare" },
     }) |check| {

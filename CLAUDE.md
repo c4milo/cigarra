@@ -46,7 +46,8 @@ cigarra is an ACME client library in Zig 0.16. It is a general product: it names
 - Run `zig build test` before each commit. Run `zig build pebble-check step-ca-check` too when you change what a request
   holds, how an answer is read, or `src/authority/`. Run `zig build minio-check` when you change `src/storage/` or
   `src/reader/`, `zig build cloudflare-check` when you change `src/dns_challenge/` or `src/cloudflare/`, and
-  `zig build http-challenge-check` when you change `src/http_challenge/` or `src/storage/`.
+  `zig build http-challenge-check` when you change `src/http_challenge/` or `src/storage/`. Run
+  `zig build dns-responder-check` when you change the DNS responder in `src/dns_challenge/`.
 - `spec/tla/takeover/` is a model of the steps of `src/renewer/`, `src/ledger/` and `src/issuance/`. Change it with them,
   and run its `check.sh`.
 
