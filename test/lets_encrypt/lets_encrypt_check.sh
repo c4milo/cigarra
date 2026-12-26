@@ -34,7 +34,16 @@ records() {
     python3 -c 'import json, sys; [print(r["type"], r["name"]) for r in json.load(sys.stdin)["result"]]'
 }
 
-for bundle in /etc/ssl/cert.pem /etc/ssl/certs/ca-certificates.crt; do [[ ! -r $bundle ]] || break; done
+# write_trusted: the root certificates of this computer. On macOS, /etc/ssl/cert.pem has no ISRG Root X2. Without it,
+# Let's Encrypt's own chain has four certificates to check, and the TLS library checks three at most.
+write_trusted() {
+  local keychain=/System/Library/Keychains/SystemRootCertificates.keychain
+  if [[ -e $keychain ]]; then security find-certificate -a -p "$keychain"; else cat /etc/ssl/certs/ca-certificates.crt; fi
+}
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+write_trusted >"$work/trusted.pem"
 zone_id=$(ask_cloudflare "?name=$zone" | python3 -c 'import json, sys; print(json.load(sys.stdin)["result"][0]["id"])')
 before=$(records)
 [[ -z $before ]] || { echo "lets-encrypt: the zone has a proof already: $before" >&2 && exit 1; }
@@ -42,7 +51,7 @@ before=$(records)
 authority_address=$(address_of acme-staging-v02.api.letsencrypt.org)
 cloudflare_address=$(address_of api.cloudflare.com)
 status=0
-"$program" "$bundle" "$name" "$zone" "$zone_id" "$token_file" "$authority_address" "$cloudflare_address" || status=$?
+"$program" "$work/trusted.pem" "$name" "$zone" "$zone_id" "$token_file" "$authority_address" "$cloudflare_address" || status=$?
 
 after=$(records)
 [[ -z $after ]] || { echo "lets-encrypt: a proof stays: $after" >&2 && exit 1; }
