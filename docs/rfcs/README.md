@@ -40,4 +40,17 @@ cd docs/rfcs && shasum -a 256 -c SHA256SUMS
 | [RFC 5280](rfc5280.txt) | Internet X.509 Public Key Infrastructure Certificate and CRL Profile | The names, the dates and the extensions of a certificate |
 | [RFC 5480](rfc5480.txt) | Elliptic Curve Cryptography Subject Public Key Information | The P-256 public key of a certificate |
 | [RFC 7468](rfc7468.txt) | Textual Encodings of PKIX, PKCS, and CMS Structures | PEM, the text form of a certificate |
-| [RFC 1035](rfc1035.txt) | Domain Names - Implementation and Specification | The lengths of a name and of its labels |
+| [RFC 1035](rfc1035.txt) | Domain Names - Implementation and Specification | The lengths of a name and of its labels, and the messages of the DNS |
+
+## The DNS responder
+
+RFC 1035, above, has the form of each message.
+
+| Text | Title | What Cigarra uses it for |
+| --- | --- | --- |
+| [RFC 2181](rfc2181.txt) | Clarifications to the DNS Specification | An answer that is too long for one datagram |
+| [RFC 2308](rfc2308.txt) | Negative Caching of DNS Queries (DNS NCACHE) | The answer that a name has no such record |
+| [RFC 6891](rfc6891.txt) | Extension Mechanisms for DNS (EDNS(0)) | How long an answer over UDP can be |
+| [RFC 7766](rfc7766.txt) | DNS Transport over TCP - Implementation Requirements | The length before each message |
+| [RFC 8482](rfc8482.txt) | Providing Minimal-Sized Responses to DNS Queries That Have QTYPE=ANY | A short answer to a question for every record |
+| [RFC 9619](rfc9619.txt) | In the DNS, QDCOUNT Is (Usually) One | A query has one question |

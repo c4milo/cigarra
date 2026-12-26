@@ -42,6 +42,10 @@ pub const Step = union(enum) {
 
 pub const Ask = dns_question.Ask;
 
+/// Answers the questions about the proof itself, for a program with no DNS provider.
+pub const responder = @import("dns_responder.zig");
+pub const Responder = responder.Responder;
+
 /// A TXT record. Another one of the same name can be there, and it stays.
 pub const Change = struct {
     kind: Kind,
@@ -293,6 +297,7 @@ pub const Publisher = struct {
 };
 
 test {
+    _ = responder;
     _ = dns_answer;
     _ = name_servers;
     _ = @import("dns_publisher_test.zig");

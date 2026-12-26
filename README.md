@@ -66,6 +66,7 @@ authorities speak it too.
 | Load the newest certificate on each server | Works with MinIO |
 | Publish the proof in Cloudflare's DNS | Works with Cloudflare |
 | Publish the proof in the DNS of another provider | Your program changes the record, and Cigarra looks it up |
+| Answer the DNS question for the proof yourself, with no provider | Works with BIND's `dig`. Not tried yet with Let's Encrypt |
 | Serve the proof from a web server, through a file in a public bucket | Works with Pebble and MinIO. Not tried yet with Cloudflare |
 | Certificates from Let's Encrypt itself | Works with its staging environment, through Cloudflare's DNS. Not tried yet in production |
 
@@ -268,6 +269,43 @@ so long that more than 4 proofs wait. It does no harm, and you can delete it.
 
 [`test/server/dns.zig`](test/server/dns.zig) shows how to run cocuyo on the reactor.
 
+### Answer the DNS question yourself
+
+Your program can also give the proof itself, with no token of a DNS provider. Add two records by hand, once. They send
+each question about the name of the proof to your program, and nothing else:
+
+```text
+_acme-challenge.example.com.  NS  ns1.example.com.
+ns1.example.com.              A   192.0.2.10
+```
+
+A `dns_challenge.Responder` reads such a question and writes the answer. It is no DNS server: it knows this one name,
+and refuses each other one. Your program opens port 53 for UDP and TCP at the address of the second record:
+
+```zig
+// Once.
+const responder: cigarra.dns_challenge.Responder = try .init(&.{
+    .name = "_acme-challenge.example.com",
+    .name_servers = &.{"ns1.example.com"},
+});
+
+// For each message. Over TCP, two bytes with its length come first.
+const query = responder.read(message) orelse return; // It gets no response.
+const proofs: []const []const u8 = if (query.needs_proofs()) current_proofs else &.{};
+send(responder.write(&query, proofs, .udp, &buffer)); // With `.tcp`, the length is in front.
+```
+
+The publisher still does the `publish` and `remove` steps. At its `write` step, add the content to `current_proofs` or
+take it away, and then call `written`. The program on port 53 can be another one than the renewer. It then asks the
+renewer for the proofs between `read` and `write`, and the two share no key.
+
+To let nobody else get a certificate for the name, add a [CAA record](https://letsencrypt.org/docs/caa/) with the
+address of your account.
+
+Anyone can send a message to port 53. So close a TCP connection whose length is more than
+`cigarra.limits.dns_query_bytes_max`, give each connection a time limit, and go on after a message that cannot be sent.
+[`test/dns_responder/dns_responder.zig`](test/dns_responder/dns_responder.zig) shows the calls, without those limits.
+
 ### Publish the proof on a web server
 
 With an HTTP challenge, Let's Encrypt asks the web server of the name for a file. It cannot prove a wildcard, such as
@@ -468,6 +506,7 @@ says what to do. After a crash, give the saved account, order and key to `init`,
   Cloudflare's documentation, so it cannot show that Cloudflare works that way.
 - `zig build http-challenge-check` proves names to Pebble with files in MinIO, through a web server that redirects to
   them.
+- `zig build dns-responder-check` asks the DNS responder with BIND's `dig`.
 - A [model of a takeover](spec/tla/takeover/README.md) in TLA+ tries every order of the steps of two copies, with crashes
   and lost answers, up to a bound.
 - [docs/conformance.md](docs/conformance.md) lists the rules of the ACME standards that Cigarra follows, and what checks each one.

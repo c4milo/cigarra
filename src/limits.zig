@@ -151,6 +151,18 @@ pub const proof_look_wait_ms_max = 15 * time.second_ms;
 pub const proof_looks_max = 30;
 /// A name server that never answers is left out after this many looks, when another one shows the proof.
 pub const name_server_timeouts_max = 3;
+/// The responses of a DNS responder over UDP. Each resolver takes 512 bytes (RFC 1035 §4.2.1), and 1,232 go through each
+/// network in one piece.
+pub const dns_udp_payload_bytes_min = 512;
+pub const dns_udp_payload_bytes_max = 1232;
+/// The longest response of a DNS responder, with its length over TCP. It has space for more than 60 proofs.
+pub const dns_response_bytes_max = 4096;
+/// The longest query that a program reads for a DNS responder. A real one has fewer than 400 bytes.
+pub const dns_query_bytes_max = dns_udp_payload_bytes_max;
+/// The records after the question of a query. There is an OPT record, and there can be a signature.
+pub const dns_additional_records_max = 4;
+/// How long a resolver may keep the name servers of a DNS responder, in seconds.
+pub const dns_name_server_ttl_seconds = 300;
 /// How long a resolver may keep the record of a proof, in seconds. It is the shortest time that Cloudflare takes.
 pub const proof_ttl_seconds = 60;
 /// The requests of one look for a file: the first one, one for each redirect, and one more when nobody answers at an

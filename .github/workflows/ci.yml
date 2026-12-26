@@ -35,7 +35,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: zig build lint-commits
       - name: Test, get certificates from Pebble and step-ca, keep them in MinIO, and prove names through a stand-in for Cloudflare and with files
-        run: zig build test pebble-check step-ca-check minio-check cloudflare-check http-challenge-check
+        run: zig build test pebble-check step-ca-check minio-check cloudflare-check http-challenge-check dns-responder-check
 
   # Every order of the steps of two copies, up to a bound: spec/tla/takeover/README.md.
   model:
