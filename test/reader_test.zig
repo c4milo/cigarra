@@ -36,11 +36,11 @@ const Server = struct {
         try server.reader.start_from(server.copy, server.world.authority.now);
     }
 
-    /// Does what the reader asks, until it rests.
-    fn look(server: *Server) !cigarra.reader.Rest {
+    /// Does what the reader asks, until it waits.
+    fn look(server: *Server) !cigarra.reader.NextCheck {
         const now = server.world.authority.now;
         for (0..10) |_| switch (server.reader.next(now)) {
-            .rest => |rest| return rest,
+            .next_check => |next_check| return next_check,
             .use => |use| {
                 server.uses += 1;
                 server.copy = try server.world.arena().dupe(u8, use.copy);
@@ -59,14 +59,14 @@ const Server = struct {
         return error.TooManySteps;
     }
 
-    fn expect_trouble(server: *Server, expected: cigarra.reader.Trouble) !void {
+    fn expect_failure(server: *Server, expected: cigarra.reader.Failure) !void {
         const world = server.world;
         const number = server.reader.number;
-        world.authority.now = @max(world.authority.now, server.reader.rest.until);
-        const rest = try server.look();
-        try testing.expectEqual(expected, rest.trouble);
+        world.authority.now = @max(world.authority.now, server.reader.next_check.until);
+        const next_check = try server.look();
+        try testing.expectEqual(expected, next_check.failure);
         const report = server.reader.report(world.authority.now);
-        try testing.expectEqual(expected, report.trouble);
+        try testing.expectEqual(expected, report.failure);
         try testing.expectEqual(number, report.number);
         try testing.expectEqual(expected.needs_person(), report.needs_person);
     }
@@ -86,14 +86,14 @@ test "a server uses each renewal within 5 minutes, for a year" {
     var at: Time = start + hour;
     while (at < start + 366 * day) {
         try world.run_until(at);
-        const rest = try server.look();
-        try testing.expectEqual(null, rest.trouble);
-        try testing.expectEqual(at + 5 * minute, rest.until);
+        const next_check = try server.look();
+        try testing.expectEqual(null, next_check.failure);
+        try testing.expectEqual(at + 5 * minute, next_check.until);
         const newest = try world.read_certificate();
         try testing.expectEqualStrings(newest.chain.slice(), server.reader.certificate().?.chain.slice());
         try testing.expectEqualSlices(u8, &newest.key.private_key, &server.reader.certificate().?.key.private_key);
         try testing.expect(!server.reader.report(at).needs_person);
-        at = rest.until;
+        at = next_check.until;
         // The looks between two renewals are all alike.
         if (server.reads % 40 == 0) at += 5 * day;
     }
@@ -108,16 +108,16 @@ test "a server that starts before the first certificate waits for it" {
     try testing.expectEqual(null, server.reader.certificate());
     for (0..3) |failures| {
         try testing.expect(!server.reader.report(world.authority.now).needs_person or failures == 3);
-        const rest = try server.look();
-        try testing.expectEqual(.certificate_missing, rest.trouble);
-        try testing.expectEqual(world.authority.now + minute, rest.until);
-        world.authority.now = rest.until;
+        const next_check = try server.look();
+        try testing.expectEqual(.certificate_missing, next_check.failure);
+        try testing.expectEqual(world.authority.now + minute, next_check.until);
+        world.authority.now = next_check.until;
     }
     try testing.expect(server.reader.report(world.authority.now).needs_person);
     const copy = try world.add_copy();
     try testing.expectEqual(world.authority.now, copy.at);
     try world.run_until(world.authority.now + hour);
-    try testing.expectEqual(null, (try server.look()).trouble);
+    try testing.expectEqual(null, (try server.look()).failure);
     try testing.expectEqual(1, server.uses);
     try testing.expect(!server.reader.report(world.authority.now).needs_person);
 }
@@ -140,14 +140,14 @@ test "a server starts from its disk when the storage is down, and looks for a ne
     defer world.deinit();
     world.storage.is_down = true;
     try server.restart();
-    try server.expect_trouble(.storage_unwell);
+    try server.expect_failure(.storage_unavailable);
     try testing.expectEqual(2, server.uses);
     try testing.expectEqual(1, server.reader.number);
 
     world.storage.is_down = false;
     try world.run_until(start + 40 * day);
     try server.restart();
-    try testing.expectEqual(null, (try server.look()).trouble);
+    try testing.expectEqual(null, (try server.look()).failure);
     // The one of the disk, and then the renewal.
     try testing.expectEqual(4, server.uses);
     try testing.expectEqual(2, server.reader.number);
@@ -189,21 +189,21 @@ test "a server keeps its certificate when the storage holds a wrong one" {
     defer world.deinit();
     const first = world.object(.{ .certificate = 1 }).?;
     try world.put(.current, "no record");
-    try server.expect_trouble(.storage_unreadable);
+    try server.expect_failure(.storage_unreadable);
     try world.put(.current, "{\"format\":1,\"number\":7}");
-    try server.expect_trouble(.certificate_missing);
+    try server.expect_failure(.certificate_missing);
     // The key is encrypted for the first number.
     try world.put(.{ .certificate = 7 }, first);
-    try server.expect_trouble(.key_unreadable);
+    try server.expect_failure(.key_unreadable);
     try world.put(.{ .certificate = 7 }, try world.arena().alloc(u8, cigarra.limits.object_bytes_max + 1));
-    try server.expect_trouble(.storage_unreadable);
+    try server.expect_failure(.storage_unreadable);
     world.storage.is_down = true;
-    try server.expect_trouble(.storage_unwell);
+    try server.expect_failure(.storage_unavailable);
     world.storage.is_down = false;
 
     try world.put(.current, "{\"format\":1,\"number\":1}");
-    world.authority.now = server.reader.rest.until;
-    try testing.expectEqual(null, (try server.look()).trouble);
+    world.authority.now = server.reader.next_check.until;
+    try testing.expectEqual(null, (try server.look()).failure);
     try testing.expectEqual(1, server.uses);
 }
 
@@ -215,7 +215,7 @@ test "a server does not go back to an older certificate, and says when its own e
     _ = try server.look();
     try testing.expectEqual(2, server.reader.number);
     try world.put(.current, "{\"format\":1,\"number\":1}");
-    try server.expect_trouble(.certificate_older);
+    try server.expect_failure(.certificate_older);
 
     const not_after = server.reader.report(0).not_after.?;
     world.storage.is_down = true;
@@ -241,7 +241,7 @@ test "a clock that went back does not stop the looks" {
     var world: World = undefined;
     var server = try begin(&world, 8);
     defer world.deinit();
-    try testing.expect(server.reader.next(world.authority.now + minute) == .rest);
+    try testing.expect(server.reader.next(world.authority.now + minute) == .next_check);
     try testing.expect(server.reader.next(world.authority.now - day) == .read);
 }
 

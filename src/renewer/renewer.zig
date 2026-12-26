@@ -55,7 +55,7 @@ pub const InitError = challenge_proof.NameError || error{
     StorageKeyMissing,
 };
 
-/// What the program must do next. Each step but `wait` and `rest` has an answer, and the program gives it before
+/// What the program must do next. Each step but `wait` and `next_check` has an answer, and the program gives it before
 /// it calls `next` again.
 pub const Step = union(enum) {
     /// Read this object. Answer with `found`, `absent` or `unread`.
@@ -76,19 +76,19 @@ pub const Step = union(enum) {
     /// Call `next` again at this time.
     wait: Time,
     /// There is nothing to do before this time.
-    rest: Rest,
+    next_check: NextCheck,
 };
 
-pub const Rest = struct {
+pub const NextCheck = struct {
     until: Time,
-    trouble: ?Trouble = null,
+    failure: ?Failure = null,
 };
 
-pub const Trouble = enum {
+pub const Failure = enum {
     /// The storage failed. The renewer tries again.
-    storage_unwell,
+    storage_unavailable,
     /// The authority gave no directory. The renewer tries again.
-    authority_unwell,
+    authority_unavailable,
     /// The ledger names another service. A person must look.
     owned_by_another,
     /// An object of the storage is no record that this version can read. A person must look.
@@ -101,15 +101,15 @@ pub const Trouble = enum {
     /// wrong and is right now, delete the ledger: the certificates and their numbers stay.
     clock_wrong,
 
-    pub fn needs_person(trouble: Trouble) bool {
-        return switch (trouble) {
-            .storage_unwell, .authority_unwell => false,
+    pub fn needs_person(failure: Failure) bool {
+        return switch (failure) {
+            .storage_unavailable, .authority_unavailable => false,
             .owned_by_another, .storage_unreadable, .key_unreadable, .number_taken, .clock_wrong => true,
         };
     }
 
-    fn wait_ms(trouble: Trouble) Time {
-        return if (trouble.needs_person()) limits.person_wait_ms else limits.trouble_wait_ms;
+    fn wait_ms(failure: Failure) Time {
+        return if (failure.needs_person()) limits.person_wait_ms else limits.failure_wait_ms;
     }
 };
 
@@ -121,12 +121,12 @@ pub const Report = struct {
     /// Why the last attempt failed.
     reason: ?issuance_module.Reason,
     /// What the renewer could not do when it last tried. The other fields are then as old as its last success.
-    trouble: ?Trouble,
+    failure: ?Failure,
     /// The page where the authority explains when it wants the renewal, such as one about an incident. Null when it
     /// named none, or when another copy asked it last.
     explanation_url: ?[]const u8,
-    /// A person must look: the certificate ends soon, no first one came, or the trouble is one that stays. Also
-    /// when the renewer knows of no certificate, and trouble stopped it several times in a row.
+    /// A person must look: the certificate ends soon, no first one came, or the failure is one that stays. Also
+    /// when the renewer knows of no certificate, and a failure stopped it several times in a row.
     needs_person: bool,
 };
 
@@ -149,7 +149,7 @@ pub const State = enum {
     current_read,
     current_write,
     removing,
-    resting,
+    idle,
 };
 
 /// What a write of the ledger was for.
@@ -183,12 +183,12 @@ pub const Renewer = struct {
     /// The proof that this renewer published, or takes away now.
     proof: ?challenge_proof.Proof = null,
 
-    rest: Rest = .{ .until = 0 },
-    /// When the rest began. A clock that went back ends it.
-    rest_began: Time = 0,
-    trouble: ?Trouble = null,
-    /// The rests in a row that a trouble began.
-    troubled_rests: u32 = 0,
+    next_check: NextCheck = .{ .until = 0 },
+    /// When the wait began. A clock that went back ends it.
+    wait_began: Time = 0,
+    failure: ?Failure = null,
+    /// The failures in a row.
+    failures_in_a_row: u32 = 0,
     path: storage_object.Path = .{},
     body: Text(limits.object_bytes_max) = .{},
     url: message.Url = .{},
@@ -219,16 +219,16 @@ pub const Renewer = struct {
 
     pub fn next(renewer: *Renewer, now: Time) Step {
         std.debug.assert(!renewer.is_awaiting);
-        const is_rested = now >= renewer.rest.until or now < renewer.rest_began;
-        if (renewer.state == .resting and is_rested) renewer.read_ledger();
+        const is_due = now >= renewer.next_check.until or now < renewer.wait_began;
+        if (renewer.state == .idle and is_due) renewer.read_ledger();
         const step = renewer.step_of_state(now);
-        renewer.is_awaiting = step != .wait and step != .rest;
+        renewer.is_awaiting = step != .wait and step != .next_check;
         return step;
     }
 
     fn step_of_state(renewer: *Renewer, now: Time) Step {
         return switch (renewer.state) {
-            .resting => .{ .rest = renewer.rest },
+            .idle => .{ .next_check = renewer.next_check },
             .removing => .{ .remove = &renewer.proof.? },
             .directory_read => .{ .send = .{ .method = .GET, .url = renewer.options.directory_url } },
             .renewal_ask => .{ .send = .{ .method = .GET, .url = renewer.url.slice() } },
@@ -282,7 +282,7 @@ pub const Renewer = struct {
     pub fn lost(renewer: *Renewer, now: Time) void {
         renewer.answered();
         switch (renewer.state) {
-            .directory_read => renewer.stop_with(.authority_unwell, now),
+            .directory_read => renewer.stop_with(.authority_unavailable, now),
             .renewal_ask => renewer_work.make_plan(renewer, null, now),
             .issuing => renewer.issuance.lost(now),
             else => unreachable, // No other state sends.
@@ -312,15 +312,15 @@ pub const Renewer = struct {
     pub fn report(renewer: *const Renewer, now: Time) Report {
         const ledger = &renewer.ledger;
         // The ledger counts no failure of the storage or of the directory, so wrong settings show only here.
-        const is_stuck = ledger.current == null and renewer.troubled_rests >= limits.alarm_failures;
+        const is_stuck = ledger.current == null and renewer.failures_in_a_row >= limits.alarm_failures;
         const has_explanation = !renewer.explanation.is_empty() and std.mem.eql(u8, ledger.holder.slice(), renewer.holder.slice());
         return .{
             .not_after = if (ledger.current == null) null else ledger.not_after,
             .failures = ledger.failures,
             .reason = ledger.reason,
-            .trouble = renewer.trouble,
+            .failure = renewer.failure,
             .explanation_url = if (has_explanation) renewer.explanation.slice() else null,
-            .needs_person = is_stuck or ledger_module.needs_person(ledger, now) or (renewer.trouble != null and renewer.trouble.?.needs_person()),
+            .needs_person = is_stuck or ledger_module.needs_person(ledger, now) or (renewer.failure != null and renewer.failure.?.needs_person()),
         };
     }
 
@@ -333,7 +333,7 @@ pub const Renewer = struct {
     fn count_storage_try(renewer: *Renewer, now: Time) bool {
         renewer.storage_tries += 1;
         if (renewer.storage_tries < limits.storage_tries_max) return true;
-        renewer.stop_with(.storage_unwell, now);
+        renewer.stop_with(.storage_unavailable, now);
         return false;
     }
 
@@ -344,17 +344,17 @@ pub const Renewer = struct {
         renewer.state = .ledger_read;
     }
 
-    pub fn stop_with(renewer: *Renewer, trouble: Trouble, now: Time) void {
-        renewer.rest_until(.{ .until = now + trouble.wait_ms(), .trouble = trouble }, now);
+    pub fn stop_with(renewer: *Renewer, failure: Failure, now: Time) void {
+        renewer.check_at(.{ .until = now + failure.wait_ms(), .failure = failure }, now);
     }
 
-    pub fn rest_until(renewer: *Renewer, rest: Rest, now: Time) void {
+    pub fn check_at(renewer: *Renewer, next_check: NextCheck, now: Time) void {
         renewer.end_issuance();
-        renewer.rest = .{ .until = @min(rest.until, now + limits.rest_ms_max), .trouble = rest.trouble };
-        renewer.rest_began = now;
-        renewer.trouble = rest.trouble;
-        renewer.troubled_rests = if (rest.trouble == null) 0 else renewer.troubled_rests +| 1;
-        renewer.state = .resting;
+        renewer.next_check = .{ .until = @min(next_check.until, now + limits.check_wait_ms_max), .failure = next_check.failure };
+        renewer.wait_began = now;
+        renewer.failure = next_check.failure;
+        renewer.failures_in_a_row = if (next_check.failure == null) 0 else renewer.failures_in_a_row +| 1;
+        renewer.state = .idle;
     }
 
     pub fn end_issuance(renewer: *Renewer) void {

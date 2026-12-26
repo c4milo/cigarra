@@ -31,8 +31,8 @@ pub const Copy = struct {
     storage_key: *const cigarra.StorageKey = &storage_key,
     /// What it does next, and when.
     at: Time = start,
-    todo: union(enum) { look, do: cigarra.renewer.Step, hear: Answer } = .look,
-    last_rest: ?cigarra.renewer.Rest = null,
+    todo: union(enum) { look, do: cigarra.renewer.Step, take_answer: Answer } = .look,
+    last_check: ?cigarra.renewer.NextCheck = null,
     /// How far its clock is before the right one.
     clock_ms: Time = 0,
 };
@@ -110,16 +110,16 @@ pub const World = struct {
                 const step = copy.renewer.next(now + copy.clock_ms);
                 switch (step) {
                     .wait => |until| copy.at = until - copy.clock_ms,
-                    .rest => |rest| {
-                        copy.last_rest = rest;
-                        copy.at = rest.until - copy.clock_ms;
+                    .next_check => |next_check| {
+                        copy.last_check = next_check;
+                        copy.at = next_check.until - copy.clock_ms;
                     },
                     else => copy.todo = .{ .do = step },
                 }
             },
-            .do => |step| copy.todo = .{ .hear = try world.do(step) },
-            .hear => |answer| {
-                hear(copy.renewer, &answer, now + copy.clock_ms);
+            .do => |step| copy.todo = .{ .take_answer = try world.do(step) },
+            .take_answer => |answer| {
+                take_answer(copy.renewer, &answer, now + copy.clock_ms);
                 copy.todo = .look;
             },
         }
@@ -147,11 +147,11 @@ pub const World = struct {
                 _ = world.proofs.remove(proof.content.slice());
                 return .{ .removed = true };
             },
-            .wait, .rest => unreachable, // They have no answer.
+            .wait, .next_check => unreachable, // They have no answer.
         }
     }
 
-    fn hear(renewer: *Renewer, answer: *const Answer, now: Time) void {
+    fn take_answer(renewer: *Renewer, answer: *const Answer, now: Time) void {
         switch (answer.*) {
             .storage => |came| switch (came) {
                 .found => |found| renewer.found(found.body, found.version, now),

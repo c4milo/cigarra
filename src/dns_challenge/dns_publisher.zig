@@ -53,7 +53,7 @@ pub const Change = struct {
 
 pub const Failure = enum {
     /// The resolvers of the program gave no answer.
-    resolver_unwell,
+    resolver_unavailable,
     /// The alias of the proof goes in a circle, or to a name that no provider takes.
     alias_unusable,
     /// No zone holds the name of the proof, or none of its name servers has an address.
@@ -61,7 +61,7 @@ pub const Failure = enum {
     /// The DNS provider does not take the change. A person must look at the token and at the zone.
     change_refused,
     /// The DNS provider gave no clear answer.
-    provider_unwell,
+    provider_unavailable,
     /// The provider took the record, and a name server of the zone does not show it. The record is at another
     /// provider than the zone, or the name has more than about 30 old proofs.
     not_visible,
@@ -141,8 +141,8 @@ pub const Publisher = struct {
     fn fail_late(publisher: *Publisher) void {
         switch (publisher.state) {
             .idle, .done, .failed => {},
-            .alias, .wildcard, .zone, .address => publisher.fail(.resolver_unwell),
-            .change => publisher.fail(.provider_unwell),
+            .alias, .wildcard, .zone, .address => publisher.fail(.resolver_unavailable),
+            .change => publisher.fail(.provider_unavailable),
             .look => publisher.fail(.not_visible),
         }
     }
@@ -177,7 +177,7 @@ pub const Publisher = struct {
                 publisher.failure = .zone_unknown;
             } else publisher.ask_parent(),
             .address => publisher.take_address(if (answer.addresses.len == 0) null else answer.addresses[0]),
-            .look => publisher.see(if (dns_answer.has_text(answer, publisher.content.slice())) .shown else .missing, now),
+            .look => publisher.see(if (dns_answer.has_text(answer, publisher.content.slice())) .found else .missing, now),
             .idle, .change, .done, .failed => unreachable, // They ask nothing.
         }
     }
@@ -186,10 +186,10 @@ pub const Publisher = struct {
         const has_none = dns_question.has_none(failure);
         if (!has_none and publisher.state != .look) {
             const is_last_try = publisher.pace.tries + 1 == limits.publish_tries_max;
-            if (publisher.state != .address or !is_last_try) return publisher.try_again(.resolver_unwell, now);
+            if (publisher.state != .address or !is_last_try) return publisher.try_again(.resolver_unavailable, now);
             // The name of this server cannot be looked up, so the authority cannot either. With no other server,
             // this is why.
-            publisher.failure = .resolver_unwell;
+            publisher.failure = .resolver_unavailable;
         }
         publisher.pace.end_step();
         switch (publisher.state) {
@@ -197,7 +197,7 @@ pub const Publisher = struct {
             .wildcard => publisher.follow_alias(),
             .zone => publisher.ask_parent(),
             .address => publisher.take_address(null),
-            .look => publisher.see(if (has_none) .missing else .silent, now),
+            .look => publisher.see(if (has_none) .missing else .no_answer, now),
             .idle, .change, .done, .failed => unreachable, // They ask nothing.
         }
     }
@@ -216,7 +216,7 @@ pub const Publisher = struct {
 
     pub fn unwritten(publisher: *Publisher, now: Time) void {
         std.debug.assert(publisher.state == .change);
-        publisher.try_again(.provider_unwell, now);
+        publisher.try_again(.provider_unavailable, now);
     }
 
     fn try_again(publisher: *Publisher, failure: Failure, now: Time) void {
@@ -282,8 +282,8 @@ pub const Publisher = struct {
         }
     }
 
-    fn see(publisher: *Publisher, sight: name_servers.Sight, now: Time) void {
-        switch (publisher.servers.see(sight)) {
+    fn see(publisher: *Publisher, result: name_servers.CheckResult, now: Time) void {
+        switch (publisher.servers.see(result)) {
             .more => {},
             .wait => |wait_ms| publisher.pace.wait(wait_ms, now),
             .shown => publisher.state = .done,

@@ -52,7 +52,7 @@ fn failures(world: *World) !void {
     for ([_]struct { []const u8, cigarra.http_challenge.Options, World.BucketOptions, cigarra.http_challenge.Failure }{
         .{ "a.test", right, wrong_secret, .change_refused },
         .{ "a.test", right, wrong_bucket, .change_refused },
-        .{ "a.test", right, closed_port, .storage_unwell },
+        .{ "a.test", right, closed_port, .storage_unavailable },
         .{ "a.test", public_only, bucket, .address_private },
         .{ "a.test", closed_web_server, bucket, .unreached },
         .{ "a.test", other_ports, bucket, .redirect_unusable },
@@ -67,7 +67,7 @@ fn failures(world: *World) !void {
             std.debug.print("http-challenge: {s} ended with {?t} in place of {t}\n", .{ name, failure, expected });
             return error.OtherFailure;
         }
-        if (expected != .change_refused and expected != .storage_unwell) {
+        if (expected != .change_refused and expected != .storage_unavailable) {
             world.files.publisher.remove(&proof);
             if (try world.files.run(world) != null) return error.ProofStays;
         }

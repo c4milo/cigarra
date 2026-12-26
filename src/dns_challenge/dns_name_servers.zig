@@ -14,11 +14,11 @@ const NameServer = struct {
     shows: bool = false,
     /// It answered once, so it is there, and the authority can ask it. Then it is never left out.
     has_answered: bool = false,
-    silences: u32 = 0,
+    timeouts: u32 = 0,
 };
 
 /// What came of one look at one name server.
-pub const Sight = enum { shown, missing, silent };
+pub const CheckResult = enum { found, missing, no_answer };
 
 pub const List = struct {
     all: [limits.name_servers_max]NameServer = undefined,
@@ -68,10 +68,10 @@ pub const List = struct {
 
     /// Takes what the current server showed, and says what comes next. A server that showed the proof is not asked
     /// again.
-    pub fn see(list: *List, sight: Sight) Next {
+    pub fn see(list: *List, result: CheckResult) Next {
         const server = &list.all[list.index];
-        server.shows = sight == .shown;
-        if (sight == .silent) server.silences += 1 else server.has_answered = true;
+        server.shows = result == .found;
+        if (result == .no_answer) server.timeouts += 1 else server.has_answered = true;
         if (list.next_hidden(list.index + 1)) |index| {
             list.index = index;
             return .more;
@@ -93,7 +93,7 @@ pub const List = struct {
     fn is_shown(list: *const List) bool {
         var shown: usize = 0;
         for (list.all[0..list.count]) |*server| {
-            if (server.shows) shown += 1 else if (server.has_answered or server.silences < limits.name_server_silences_max) return false;
+            if (server.shows) shown += 1 else if (server.has_answered or server.timeouts < limits.name_server_timeouts_max) return false;
         }
         return shown > 0;
     }

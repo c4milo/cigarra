@@ -26,7 +26,7 @@ test "a copy that crashes at any turn leaves enough for the next one" {
             errdefer std.debug.print("the crash: at turn {d} after {d} days\n", .{ at, @divFloor(from - start, day) });
             const before = world.authority.certificates_made;
             for (0..at) |_| try world.turn(copy, 40);
-            const is_past_the_end = world.authority.certificates_made > before and copy.last_rest != null and copy.at > world.authority.now + hour;
+            const is_past_the_end = world.authority.certificates_made > before and copy.last_check != null and copy.at > world.authority.now + hour;
             // A step that the copy began happens, and nobody hears its answer.
             try world.start_copy(copy);
             copy.at = world.authority.now + minute;

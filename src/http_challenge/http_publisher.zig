@@ -81,9 +81,9 @@ pub const Failure = enum {
     /// The storage does not take the change. A person must look at the access key and at the bucket.
     change_refused,
     /// The storage gave no clear answer.
-    storage_unwell,
+    storage_unavailable,
     /// The resolvers of the program gave no answer.
-    resolver_unwell,
+    resolver_unavailable,
     /// The name of a web server has no address.
     address_unknown,
     /// The name of a web server has no address on the Internet.
@@ -105,7 +105,7 @@ pub const Publisher = struct {
     state: enum { idle, change, ipv6, ipv4, look, done, failed } = .idle,
     pace: publish_pace.Pace = .{},
     /// Why the publisher failed. Before that, why it fails when its time ends now.
-    failure: Failure = .storage_unwell,
+    failure: Failure = .storage_unavailable,
 
     name: []const u8 = "",
     proof: challenge_proof.Proof = undefined,
@@ -184,7 +184,7 @@ pub const Publisher = struct {
             return;
         }
         // The first look comes after the write, so no cache on the way keeps the answer that there is no file.
-        publisher.failure = .resolver_unwell;
+        publisher.failure = .resolver_unavailable;
         publisher.look_from_start();
     }
 
@@ -196,7 +196,7 @@ pub const Publisher = struct {
 
     pub fn unwritten(publisher: *Publisher, now: Time) void {
         std.debug.assert(publisher.state == .change);
-        if (!publisher.pace.try_again(now)) publisher.fail(.storage_unwell);
+        if (!publisher.pace.try_again(now)) publisher.fail(.storage_unavailable);
     }
 
     /// Takes an address of the web server.
@@ -217,7 +217,7 @@ pub const Publisher = struct {
             publisher.pace.end_step();
         } else {
             if (publisher.pace.try_again(now)) return;
-            publisher.no_address = .resolver_unwell;
+            publisher.no_address = .resolver_unavailable;
         }
         publisher.end_question(null);
     }

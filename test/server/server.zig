@@ -301,9 +301,9 @@ pub const World = struct {
     }
 
     fn get_certificate(world: *World, name: []const u8, number: u64) !Time {
-        const rest = try world.run_renewer(false);
+        const next_check = try world.run_renewer(false);
         const report = world.renewer.report(world.now());
-        if (rest.trouble != null or report.reason != null or rest.until < world.now()) return error.RestUnexpected;
+        if (next_check.failure != null or report.reason != null or next_check.until < world.now()) return error.CheckUnexpected;
         return world.read_certificate(name, number);
     }
 
@@ -312,10 +312,10 @@ pub const World = struct {
         try world.connect(world.server.directory_url);
         try world.start_renewer(wanted);
         defer world.renewer.deinit();
-        const rest = try world.run_renewer(true);
+        const next_check = try world.run_renewer(true);
         const report = world.renewer.report(world.now());
         if (report.reason != .challenge_failed or report.failures != 1 or report.not_after != null) return error.FailureNotCounted;
-        if (rest.until < world.now() + 50 * cigarra.time.second_ms) return error.RestTooShort;
+        if (next_check.until < world.now() + 50 * cigarra.time.second_ms) return error.CheckTooEarly;
         try world.disconnect();
         std.debug.print("{s}: a wrong proof is refused\n", .{world.server.name});
     }
@@ -326,7 +326,7 @@ pub const World = struct {
         try world.start_renewer(wanted);
         for (0..passes_max) |_| {
             const step = world.renewer.next(world.now());
-            if (step == .rest) return error.NothingPublished;
+            if (step == .next_check) return error.NothingPublished;
             try world.do_step(&step, false);
             if (step == .publish) break;
         } else return error.TooManySteps;
@@ -355,11 +355,11 @@ pub const World = struct {
         });
     }
 
-    /// Does what the renewer asks, until it rests.
-    pub fn run_renewer(world: *World, is_careless: bool) !cigarra.renewer.Rest {
+    /// Does what the renewer asks, until it waits.
+    pub fn run_renewer(world: *World, is_careless: bool) !cigarra.renewer.NextCheck {
         for (0..passes_max) |_| {
             const step = world.renewer.next(world.now());
-            if (step == .rest) return step.rest;
+            if (step == .next_check) return step.next_check;
             try world.do_step(&step, is_careless);
         }
         return error.TooManySteps;
@@ -367,7 +367,7 @@ pub const World = struct {
 
     fn do_step(world: *World, step: *const cigarra.renewer.Step, is_careless: bool) !void {
         switch (step.*) {
-            .rest => unreachable, // The caller ends there.
+            .next_check => unreachable, // The caller ends there.
             .wait => |until| while (world.now() < until) try world.pass(),
             .send => |*request| try world.do_send(request),
             .publish => |proof| try world.do_publish(proof, if (is_careless) "wrong" else proof.content.slice()),
@@ -463,7 +463,7 @@ pub const World = struct {
                 else => return error.ObjectMissing,
             },
             .use => |use| return if (reader.report(world.now()).number == expected_number) use.certificate.certificate.not_after else error.WrongNumber,
-            .rest => return error.CertificateRefused,
+            .next_check => return error.CertificateRefused,
         };
         return error.TooManySteps;
     }

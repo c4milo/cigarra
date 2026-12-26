@@ -63,18 +63,18 @@ const Reply = struct {
 fn read(status: u16, body: []const u8, content: ?[]const u8, features: stdx.platform.CpuFeatures) Reply {
     var reply: Reply = .{ .status = status };
     var record: Record = .{ .wanted = content };
-    var says_success: ?bool = null;
+    var success: ?bool = null;
     var strings: [limits.response_bytes_max]u8 = undefined;
     var walk: json_walk.Walk = .init(body, &strings, features);
     while (walk.next() catch return .{ .status = status }) |item| {
-        if (std.mem.eql(u8, item.path, "success") and item.value == .boolean) says_success = item.value.boolean;
+        if (std.mem.eql(u8, item.path, "success") and item.value == .boolean) success = item.value.boolean;
         if (std.mem.eql(u8, item.path, "errors.code") and item.value == .number and reply.code == null) {
             reply.code = std.fmt.parseInt(u32, item.value.number, 10) catch null;
         }
         record.take(&item);
     }
     record.end();
-    reply.is_success = (says_success orelse return .{ .status = status }) and status >= 200 and status < 300;
+    reply.is_success = (success orelse return .{ .status = status }) and status >= 200 and status < 300;
     reply.is_cloudflare = true;
     reply.id = record.found;
     return reply;

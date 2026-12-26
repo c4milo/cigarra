@@ -63,7 +63,7 @@ test "RFC 9110 §10.2.2: a relative location is one of the authority" {
     try desk.begin_with_nonce(&.{ .account_url = null });
     try desk.directory.new_account.set("https://accounts.test/new");
     try desk.answer("https://accounts.test/new", .{ .status = 201, .nonce = "n1", .location = "/accounts/7" });
-    try desk.expect_stop(.authority_unwell, null);
+    try desk.expect_stop(.authority_unavailable, null);
 }
 
 test "RFC 8555 §7.3 and §7.4: an account or an order with no location is no answer" {
@@ -71,7 +71,7 @@ test "RFC 8555 §7.3 and §7.4: an account or an order with no location is no an
         var desk: Desk = undefined;
         try desk.begin_with_nonce(&.{ .account_url = account_url });
         try desk.answer(url, order_with("pending"));
-        try desk.expect_stop(.authority_unwell, null);
+        try desk.expect_stop(.authority_unavailable, null);
     }
 }
 
@@ -153,7 +153,7 @@ test "RFC 8555 §7.1.6: a status of no RFC is no answer" {
         var desk: Desk = undefined;
         try desk.init(order_url);
         try desk.answer(order_url, response);
-        try desk.expect_stop(.authority_unwell, null);
+        try desk.expect_stop(.authority_unavailable, null);
     }
 }
 
@@ -183,7 +183,7 @@ test "RFC 9110 §10.2.3: a date to try again is waited for" {
 fn expect_download(file: Url, desk: *Desk, is_right: bool) !void {
     try desk.answer(order_url, order_with("valid"));
     try desk.answer("https://ca.test/c", .{ .status = 200, .body = file });
-    if (!is_right) return desk.expect_stop(.authority_unwell, null);
+    if (!is_right) return desk.expect_stop(.authority_unavailable, null);
     const step = desk.issuance.next(desk.now);
     if (step != .done) return error.ChainRefused;
     try testing.expectEqualStrings(file, step.done.chain);

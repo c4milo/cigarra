@@ -78,7 +78,7 @@ pub const Authority = struct {
     fault: ?struct { at: usize, kind: Fault } = null,
     handled: usize = 0,
     /// How often the program said that a proof is there.
-    proofs_told: usize = 0,
+    proofs_sent: usize = 0,
 
     /// The answer to a request. Null when none comes back.
     pub fn handle(authority: *Authority, request: *const Request) !?Response {
@@ -274,7 +274,7 @@ pub const Authority = struct {
 
     fn answer_challenge(authority: *Authority, number: usize, payload: []const u8) !Response {
         if (!std.mem.eql(u8, payload, "{}")) return error.EmptyObjectWanted;
-        authority.proofs_told += 1;
+        authority.proofs_sent += 1;
         const order = &authority.orders.items[number];
         if (order.authorization_status != .pending) return authority.problem(400, "malformed", null);
         if (order.looks_at == 0) order.looks_at = authority.now + authority.look_ms;

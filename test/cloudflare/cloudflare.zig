@@ -68,7 +68,7 @@ fn failures(world: *World) !void {
         .{ wrong_token, "_acme-challenge.a.direct.test", .change_refused },
         .{ wrong_id, "_acme-challenge.a.direct.test", .change_refused },
         .{ direct_zone, "_acme-challenge.us.example.test", .change_refused },
-        .{ closed_port, "_acme-challenge.a.direct.test", .provider_unwell },
+        .{ closed_port, "_acme-challenge.a.direct.test", .provider_unavailable },
         .{ direct_zone, "_acme-challenge.unknown.invalid", .zone_unknown },
         .{ direct_zone, "_acme-challenge.circle.example.test", .alias_unusable },
     }) |case| {

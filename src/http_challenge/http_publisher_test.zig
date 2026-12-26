@@ -31,7 +31,7 @@ const World = struct {
     ending: []const u8 = "",
     /// How long the storage's own address does not give a new file.
     delay_ms: Time = 0,
-    silences: u32 = 0,
+    timeouts: u32 = 0,
     write_failures: u32 = 0,
     is_refused: bool = false,
     /// Nobody listens at these addresses, and the resolvers never answer about these.
@@ -89,7 +89,7 @@ const World = struct {
     fn answer(world: *World, publisher: *Publisher, ask: *const http_publisher.Ask) void {
         world.now += 20;
         world.asked += 1;
-        if (world.asked <= world.silences) return publisher.unanswered(&failure_of(error.Timeout), world.now);
+        if (world.asked <= world.timeouts) return publisher.unanswered(&failure_of(error.Timeout), world.now);
         if (ask.question.kind == world.broken_kind) return publisher.unanswered(&failure_of(error.ServerFailure), world.now);
         const text = for (world.hosts) |*host| {
             const name = cocuyo.Name.parse(host.name) catch unreachable;
@@ -225,7 +225,7 @@ test "one family of addresses is enough when the resolvers fail for the other on
         try testing.expectEqual(2, world.looks);
     }
     var world: World = .{ .broken_kind = .a };
-    try world.expect_failure(.resolver_unwell);
+    try world.expect_failure(.resolver_unavailable);
 }
 
 test "a name that leads into a network of its own is not looked at" {
@@ -249,12 +249,12 @@ test "a name with no address is a failure with a name" {
 }
 
 test "a resolver or a storage that fails for a moment is asked again" {
-    var world: World = .{ .silences = limits.publish_tries_max - 1, .write_failures = limits.publish_tries_max - 1 };
+    var world: World = .{ .timeouts = limits.publish_tries_max - 1, .write_failures = limits.publish_tries_max - 1 };
     try testing.expectEqual(.done, try world.run(.publish));
-    world = .{ .silences = 2 * limits.publish_tries_max };
-    try world.expect_failure(.resolver_unwell);
+    world = .{ .timeouts = 2 * limits.publish_tries_max };
+    try world.expect_failure(.resolver_unavailable);
     world = .{ .write_failures = limits.publish_tries_max };
-    try world.expect_failure(.storage_unwell);
+    try world.expect_failure(.storage_unavailable);
     world = .{ .is_refused = true };
     try world.expect_failure(.change_refused);
     try testing.expectEqual(1, world.writes);

@@ -43,7 +43,7 @@ const World = struct {
 
     fn wait_after(world: *World, refusal: *const cigarra.issuance.Refusal) !void {
         switch (refusal.reason) {
-            .authority_unwell, .rate_limited, .slow => {},
+            .authority_unavailable, .rate_limited, .slow => {},
             else => {
                 std.debug.print("stopped: {t} {s}\n", .{ refusal.reason, refusal.problem.type_name.slice() });
                 return error.UnexpectedRefusal;
@@ -119,7 +119,7 @@ test "an authority that never answers stops the issuance" {
             },
             .wait => |until| now = until,
             .stopped => |refusal| {
-                try testing.expectEqual(cigarra.issuance.Reason.authority_unwell, refusal.reason);
+                try testing.expectEqual(cigarra.issuance.Reason.authority_unavailable, refusal.reason);
                 return testing.expectEqual(1 + cigarra.limits.lost_answers_max, sent);
             },
             else => return error.UnexpectedStep,

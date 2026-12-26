@@ -128,7 +128,7 @@ switch (renewer.next(now)) {
     .publish => |proof| {},
     .remove => |proof| {},
     .wait => |until| {},
-    .rest => |rest| {},
+    .next_check => |next_check| {},
 }
 ```
 
@@ -140,7 +140,7 @@ switch (renewer.next(now)) {
 | `publish` | Publishes the proof, and looks it up as Let's Encrypt will | `published`, or `unpublished` when it does not appear |
 | `remove` | Takes the proof away | `removed`, also when it was not there, or `not_removed` when that failed |
 | `wait` | Waits until this time | `next` |
-| `rest` | The same. There is nothing to do, or `rest.trouble` says what is wrong | `next` |
+| `next_check` | The same. There is nothing to do, or `next_check.failure` says what is wrong | `next` |
 
 If you publish a proof in your own way, look it up before you answer `published`. A proof that Let's Encrypt cannot find counts against a limit, and your
 own lookup does not.
@@ -364,7 +364,7 @@ switch (reader.next(now)) {
         // `use.certificate.chain` is the certificate in PEM, and `use.certificate.key` its private key.
         // Use them for each new connection, and save `use.copy` in a file.
     },
-    .rest => |rest| {}, // Call `next` again at `rest.until`.
+    .next_check => |next_check| {}, // Call `next` again at `next_check.until`.
 }
 ```
 
@@ -375,7 +375,7 @@ before the first `next`. The private key in it is encrypted, as in the storage.
 
 **A wrong certificate is never used.** The reader checks that the private key fits the certificate, that the name is
 yours, that the dates are right, and that the certificate is no older than the one in use. If one of these fails, the
-server keeps the certificate that it has, and `rest.trouble` says why. `reader.report(now)` says when a person must
+server keeps the certificate that it has, and `next_check.failure` says why. `reader.report(now)` says when a person must
 look, as the renewer's does.
 
 The storage never sees the private key in clear. A person who can write to the storage, but has no storage key, cannot
@@ -389,9 +389,9 @@ Most failures end by themselves: Cigarra tries again later. Call `renewer.report
 - Less than 4/15 of the certificate's lifetime is left, which is 12 days of 45.
 - The first certificate did not come after 3 attempts, or the storage or Let's Encrypt failed 3 times in a row before the
   renewer knew of a certificate.
-- One of these troubles is there:
+- One of these failures is there:
 
-| Trouble | What to do |
+| Failure | What to do |
 | --- | --- |
 | `owned_by_another` | Another service has this certificate. Give each service its own name. |
 | `storage_unreadable` | Somebody changed an object, or a newer version of Cigarra wrote it. |

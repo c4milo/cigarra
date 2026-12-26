@@ -42,7 +42,7 @@ test "the library asks less and less often, and tells of its proof once" {
         var authority: Authority = .{ .arena = arena.allocator(), .now = 1_800_000_000_000 };
         try testing.expect(try run(&case, &authority) == .done);
         try testing.expect(authority.handled <= requests_max + case.polls_max - 2);
-        try testing.expectEqual(1, authority.proofs_told);
+        try testing.expectEqual(1, authority.proofs_sent);
     }
 }
 
