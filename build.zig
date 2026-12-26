@@ -1,6 +1,7 @@
 //! The build of cigarra.
 //!
 //! - `zig build test` runs the tests, the lint and the format check.
+//! - `zig build pebble-check` gets certificates from Pebble, Let's Encrypt's test server. It needs Go.
 //! - `zig build lint` scores cognitive complexity and runs the rules of tools/lint.zig.
 //! - `zig build lint-commits` checks the commit messages that this branch adds.
 //! - `zig build hooks` makes git run .githooks/pre-push, which runs `zig build pre-push`.
@@ -12,14 +13,18 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     // The tests run thousands of whole issuances, which take minutes in Debug. Every assertion stays on.
     const optimize = b.option(std.builtin.OptimizeMode, "optimize", "How to optimize (default: ReleaseSafe)") orelse .ReleaseSafe;
-    const stdx = b.dependency("stdx", .{ .target = target, .release = optimize != .Debug, .crypto = true });
+    const release = optimize != .Debug;
+    const stdx = b.dependency("stdx", .{ .target = target, .release = release, .crypto = true });
+    const colibri = b.dependency("colibri", .{ .target = target, .release = release });
     const cigarra = b.addModule("cigarra", .{ .root_source_file = b.path("src/cigarra.zig"), .target = target, .optimize = optimize });
     cigarra.addImport("stdx", stdx.module("stdx"));
+    cigarra.addImport("colibri", colibri.module("colibri"));
 
     // The rest is for cigarra alone: a program that depends on it fetches no tool.
     if (b.pkg_hash.len != 0) return;
     const test_step = b.step("test", "Run the tests, the lint and the format check");
     add_tests(b, test_step, cigarra, stdx.module("stdx"));
+    if (b.lazyDependency("rotor", .{ .target = target, .release = release })) |rotor| add_pebble_check(b, cigarra, rotor.module("rotor"));
     const pepegrillo = b.lazyDependency("pepegrillo", .{}) orelse return;
     const tools = lint.add(b, pepegrillo.module("pepegrillo"));
     commits.add_lint(b, tools.commit_lint);
@@ -43,4 +48,20 @@ fn add_tests(b: *std.Build, step: *std.Build.Step, cigarra: *std.Build.Module, s
         const program = b.addTest(.{ .name = name, .root_module = system, .filters = filters });
         step.dependOn(&b.addRunArtifact(program).step);
     }
+}
+
+/// The check against Pebble. `test` leaves it out, because it needs Go and the network.
+fn add_pebble_check(b: *std.Build, cigarra: *std.Build.Module, rotor: *std.Build.Module) void {
+    const module = b.createModule(.{ .root_source_file = b.path("test/pebble/pebble.zig"), .target = cigarra.resolved_target, .optimize = cigarra.optimize, .link_libc = true });
+    const storage = b.createModule(.{ .root_source_file = b.path("test/storage.zig"), .target = cigarra.resolved_target, .optimize = cigarra.optimize });
+    storage.addImport("cigarra", cigarra);
+    module.addImport("cigarra", cigarra);
+    module.addImport("storage", storage);
+    module.addImport("rotor", rotor);
+    for ([_][]const u8{ "stdx", "colibri" }) |name| module.addImport(name, cigarra.import_table.get(name).?);
+    const run = b.addSystemCommand(&.{"test/pebble/pebble_check.sh"});
+    run.addArtifactArg(b.addExecutable(.{ .name = "pebble", .root_module = module }));
+    run.setCwd(b.path("."));
+    run.has_side_effects = true;
+    b.step("pebble-check", "Get certificates from Pebble, Let's Encrypt's test server").dependOn(&run.step);
 }

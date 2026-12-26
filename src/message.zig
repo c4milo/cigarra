@@ -36,7 +36,7 @@ pub const Response = struct {
     }
 };
 
-const scheme = "https://";
+pub const scheme = "https://";
 
 /// The host of a URL that is HTTPS, with its port.
 pub fn host_of(url: []const u8) []const u8 {
