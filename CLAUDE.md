@@ -7,6 +7,7 @@ cigarra is an ACME client library in Zig 0.16. It is a general product: it names
 - `README.md`: what the library does, and what is not there yet.
 - `src/renewer/renewer.zig`: the steps of a renewer, and what a program owes for each. `src/ledger/ledger.zig` has its
   rules, and `src/issuance/issuance.zig` the steps of one certificate.
+- `docs/rfcs/`: the specifications. Read the text itself, and cite its section in the code.
 - [Let's Encrypt's limits](https://letsencrypt.org/docs/rate-limits/). `test/allowance.zig` holds them for the tests.
 
 ## Non-negotiables
