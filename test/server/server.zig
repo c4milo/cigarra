@@ -1,11 +1,12 @@
 //! A program that keeps certificates valid, with a real ACME server that a script started. The storage is the
-//! simulated one. `pebble-challtestsrv` gives the proofs to the server.
+//! simulated one, or a bucket. `pebble-challtestsrv` gives the proofs to the server.
 const std = @import("std");
 const cigarra = @import("cigarra");
 const colibri = @import("colibri");
 const stdx = @import("stdx");
 const storage_module = @import("storage");
 const client_host = @import("client_host.zig");
+const Bucket = @import("bucket.zig").Bucket;
 const ChallengeServer = @import("challenge_server.zig").ChallengeServer;
 
 const AuthorityClient = cigarra.authority.Client;
@@ -49,12 +50,17 @@ pub const World = struct {
     crypto: stdx.crypto.Context,
     trusted: []const colibri.tls.Anchor,
     storage: storage_module.Storage,
+    /// Takes the place of `storage` when `has_bucket`.
+    bucket: Bucket,
+    has_bucket: bool,
     loop: client_host.Loop,
     authority: AuthorityClient,
     authority_host: client_host.Host,
+    is_connected: bool,
     challenges: ChallengeServer,
     challenges_host: client_host.Host,
     renewer: Renewer,
+    reader: cigarra.Reader,
     /// What the test adds to the wall clock, to come to a renewal.
     skipped_ms: Time,
     requests: usize,
@@ -70,6 +76,8 @@ pub const World = struct {
         world.crypto = stdx.crypto.init(.detect(), .init(&world.random, Random.fill));
         world.trusted = try colibri.tls.pem.anchors(file, try arena.alloc(u8, file.len), try arena.alloc(colibri.tls.Anchor, 4));
         world.storage = .{ .arena = arena };
+        world.is_connected = false;
+        world.has_bucket = false;
         world.skipped_ms = 0;
         world.requests = 0;
         try world.loop.init();
@@ -77,8 +85,13 @@ pub const World = struct {
         world.challenges_host = .{ .client = &world.challenges.http, .sockets = .{ .loop = &world.loop, .client_number = 1 } };
     }
 
-    fn unix_ms(world: *const World) Time {
+    /// The right time, which a signature must have.
+    pub fn unix_ms(world: *const World) Time {
         return std.Io.Clock.real.now(world.io).toMilliseconds();
+    }
+
+    fn unix_seconds(world: *const World) u64 {
+        return @intCast(@divFloor(world.unix_ms(), cigarra.time.second_ms));
     }
 
     pub fn now(world: *const World) Time {
@@ -92,38 +105,83 @@ pub const World = struct {
             .addresses = (&world.server.address)[0..1],
             .trusted = world.trusted,
             .user_agent = "cigarra-test/1",
-            .unix_seconds = @intCast(@divFloor(world.unix_ms(), 1_000)),
+            .unix_seconds = world.unix_seconds(),
             .now_ns = world.loop.now_ns(),
         });
         world.authority_host = .{ .client = &world.authority.http, .sockets = .{ .loop = &world.loop, .client_number = 0 } };
+        world.is_connected = true;
     }
 
     pub fn disconnect(world: *World) !void {
-        world.authority.http.shutdown();
+        try world.stop(&world.authority.http);
+        world.authority.deinit();
+        world.is_connected = false;
+    }
+
+    fn stop(world: *World, http: *AuthorityClient.HttpClient) !void {
+        http.shutdown();
         for (0..passes_max) |_| {
-            if (world.authority.http.stopped()) return world.authority.deinit();
+            if (http.stopped()) return;
             try world.pass();
         }
         return error.TooManyPasses;
+    }
+
+    /// The bucket that takes the place of the simulated storage.
+    pub const BucketOptions = struct {
+        url: []const u8,
+        region: []const u8,
+        access_key_id: []const u8,
+        secret_access_key: []const u8,
+        address: colibri.client.Address = loopback,
+    };
+
+    pub fn open_bucket(world: *World, options: *const BucketOptions) !void {
+        try world.bucket.init(&world.loop, &.{
+            .crypto = world.crypto,
+            .bucket_url = options.url,
+            .region = options.region,
+            .access_key_id = options.access_key_id,
+            .secret_access_key = options.secret_access_key,
+            .addresses = (&options.address)[0..1],
+            .trusted = world.trusted,
+            .unix_seconds = world.unix_seconds(),
+            .now_ns = world.loop.now_ns(),
+        });
+        world.has_bucket = true;
+    }
+
+    pub fn close_bucket(world: *World) !void {
+        try world.stop(&world.bucket.client.http);
+        world.bucket.client.deinit();
+        world.has_bucket = false;
     }
 
     pub fn pass(world: *World) !void {
         const loop = &world.loop;
-        const wait_ns = world.challenges_host.turn(world.authority_host.turn(pass_wait_ns_max));
+        var wait_ns = world.challenges_host.turn(pass_wait_ns_max);
+        if (world.is_connected) wait_ns = world.authority_host.turn(wait_ns);
+        if (world.has_bucket) wait_ns = world.bucket.host.turn(wait_ns);
         const count = try loop.rotor.tick(&loop.events, wait_ns);
         for (loop.events[0..count]) |event| switch (client_host.Tag.of(event).client) {
             0 => world.authority_host.complete(event),
             1 => world.challenges_host.complete(event),
+            2 => world.bucket.host.complete(event),
             else => unreachable,
         };
     }
 
-    pub fn wait_for_answer(world: *World) !cigarra.authority.Answer {
+    /// What came of the request of a client of the library.
+    fn wait_for(world: *World, client: anytype) !@typeInfo(@TypeOf(client.take_answer(0))).optional.child {
         for (0..passes_max) |_| {
-            if (world.authority.take_answer(world.loop.now_ns())) |answer| return answer;
+            if (client.take_answer(world.loop.now_ns())) |answer| return answer;
             try world.pass();
         }
         return error.TooManyPasses;
+    }
+
+    pub fn wait_for_answer(world: *World) !cigarra.authority.Answer {
+        return world.wait_for(&world.authority);
     }
 
     fn wait_for_challenge_server(world: *World) !bool {
@@ -194,7 +252,7 @@ pub const World = struct {
             .publish => |proof| try world.do_publish(proof, if (is_careless) "wrong" else proof.content.slice()),
             .remove => |proof| try world.do_remove(proof),
             .read => |path| try world.do_read(path),
-            .write => |write| try world.do_write(&write),
+            .write => |object| try world.do_write(&object),
         };
         return error.TooManySteps;
     }
@@ -211,20 +269,40 @@ pub const World = struct {
     }
 
     fn do_read(world: *World, path: []const u8) !void {
-        switch (try world.storage.read(path)) {
+        switch (try world.read(path, world.unix_ms())) {
             .found => |found| world.renewer.found(found.body, found.version, world.now()),
             .absent => world.renewer.absent(world.now()),
-            .unread => unreachable, // The storage has no fault here.
+            else => |answer| return storage_failed(path, &answer),
         }
     }
 
-    fn do_write(world: *World, write: *const cigarra.storage.Write) !void {
+    fn do_write(world: *World, wanted: *const cigarra.storage.Write) !void {
         // Pebble's clock does not move with the test's, so by the moved clock the new certificate is old already.
-        if (std.mem.endsWith(u8, write.path, "/current")) world.skipped_ms = 0;
-        switch (try world.storage.write(write)) {
+        if (std.mem.endsWith(u8, wanted.path, "/current")) world.skipped_ms = 0;
+        switch (try world.write(wanted)) {
             .written => |version| world.renewer.written(version, world.now()),
-            .refused, .unwritten => unreachable, // No other copy writes, and the storage has no fault.
+            else => |answer| return storage_failed(wanted.path, &answer), // No other copy writes.
         }
+    }
+
+    fn storage_failed(path: []const u8, answer: *const cigarra.storage.Answer) error{StorageFailed} {
+        switch (answer.*) {
+            .unread, .unwritten => |failure| std.debug.print("{t} {s}: {?d} {s}\n", .{ answer.*, path, failure.status, failure.code }),
+            else => std.debug.print("{t} {s}\n", .{ answer.*, path }),
+        }
+        return error.StorageFailed;
+    }
+
+    pub fn read(world: *World, path: []const u8, signed_at: Time) !cigarra.storage.Answer {
+        if (!world.has_bucket) return world.storage.read(path);
+        world.bucket.client.read(path, signed_at, world.loop.now_ns());
+        return world.wait_for(&world.bucket.client);
+    }
+
+    pub fn write(world: *World, wanted: *const cigarra.storage.Write) !cigarra.storage.Answer {
+        if (!world.has_bucket) return world.storage.write(wanted);
+        world.bucket.client.write(wanted, world.unix_ms(), world.loop.now_ns());
+        return world.wait_for(&world.bucket.client);
     }
 
     fn do_send(world: *World, request: *const cigarra.message.Request) !void {
@@ -236,16 +314,19 @@ pub const World = struct {
         }
     }
 
-    fn object(world: *World, name: []const u8, kind: cigarra.storage.Object) ![]const u8 {
-        return world.storage.objects.get(cigarra.storage.path_of(world.server.directory_url, name, kind).slice()) orelse error.ObjectMissing;
-    }
-
     /// Reads the certificate as a program that uses it does, and expects the one of this number.
     pub fn read_certificate(world: *World, name: []const u8, expected_number: u64) !Time {
-        const number = try cigarra.stored_certificate.read_number(try world.object(name, .current), world.crypto.features);
-        if (number != expected_number) return error.WrongNumber;
-        var opened: cigarra.stored_certificate.Opened = .{};
-        try opened.open(&.{ .crypto = &world.crypto, .storage_key = &storage_key, .directory_url = world.server.directory_url, .name = name, .number = number }, try world.object(name, .{ .certificate = number }), world.now());
-        return opened.certificate.not_after;
+        const reader = &world.reader;
+        try reader.init(&.{ .crypto = &world.crypto, .directory_url = world.server.directory_url, .name = name, .storage_key = &storage_key });
+        defer reader.deinit();
+        for (0..passes_max) |_| switch (reader.next(world.now())) {
+            .read => |path| switch (try world.read(path, world.unix_ms())) {
+                .found => |found| reader.found(found.body, world.now()),
+                else => return error.ObjectMissing,
+            },
+            .use => |use| return if (reader.report(world.now()).number == expected_number) use.certificate.certificate.not_after else error.WrongNumber,
+            .rest => return error.CertificateRefused,
+        };
+        return error.TooManySteps;
     }
 };
