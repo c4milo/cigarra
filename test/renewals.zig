@@ -177,6 +177,18 @@ fn trouble_of(world: *World, copy: *world_module.Copy) !?cigarra.renewer.Trouble
     return report.trouble;
 }
 
+test "a renewer takes no storage key of zeros" {
+    var world: World = undefined;
+    try world.init(6);
+    defer world.deinit();
+    const copy = try world.add_copy();
+    inline for (.{ "storage_key", "account_storage_key" }) |field| {
+        var options = copy.renewer.options;
+        @field(options, field) = &@splat(0);
+        try testing.expectError(error.StorageKeyMissing, copy.renewer.init(&options));
+    }
+}
+
 test "what a person must end stops the program before an order" {
     var world: World = undefined;
     try world.init(5);

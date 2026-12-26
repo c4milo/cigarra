@@ -245,7 +245,7 @@ test "a clock that went back does not stop the looks" {
     try testing.expect(server.reader.next(world.authority.now - day) == .read);
 }
 
-test "a reader needs a name and a directory" {
+test "a reader needs a name, a directory and a storage key" {
     var reader: Reader = undefined;
     var world: World = undefined;
     try world.init(9);
@@ -256,4 +256,7 @@ test "a reader needs a name and a directory" {
     wrong = options(&world);
     wrong.directory_url = "http://ca.test/directory";
     try testing.expectError(error.DirectoryUrlInvalid, reader.init(&wrong));
+    wrong = options(&world);
+    wrong.storage_key = &@splat(0);
+    try testing.expectError(error.StorageKeyMissing, reader.init(&wrong));
 }

@@ -16,16 +16,23 @@ const CertificateRecord = storage_object.CertificateRecord;
 
 const digest_bytes = @typeInfo(envelope.Thumbprint).array.len;
 
+/// The path, a space and the digest of the chain.
+const Place = Text(limits.object_path_bytes_max + 1 + digest_bytes);
+
+comptime {
+    std.debug.assert(@typeInfo(@FieldType(Place, "bytes")).array.len <= stdx.crypto.cose.aad_len_max);
+}
+
 /// What the key is encrypted for: the path of the object, and the chain. The chain has no signature that this
 /// library checks, so without this somebody who can write to the storage could put another chain with the key.
-fn place_of(crypto: *const stdx.crypto.Context, path: *const storage_object.Path, chain: []const u8) Text(limits.object_path_bytes_max + 1 + digest_bytes) {
-    var place: Text(limits.object_path_bytes_max + 1 + digest_bytes) = .{};
+fn place_of(crypto: *const stdx.crypto.Context, path: *const storage_object.Path, chain: []const u8) Place {
+    var place: Place = .{};
     // No path holds a space, so this is never the place of another key.
     for ([_][]const u8{ path.slice(), " ", &envelope.digest_text(crypto, chain) }) |part| place.append(part) catch unreachable;
     return place;
 }
 
-/// Makes the object of a certificate.
+/// Makes the object of a certificate. The storage key is set.
 pub fn make_record(crypto: *const stdx.crypto.Context, storage_key: *const sealed_key.StorageKey, path: *const storage_object.Path, key: *const message.Key, chain: []const u8) error{TooLong}!CertificateRecord {
     const place = place_of(crypto, path, chain);
     return .{ .key = sealed_key.seal(crypto, storage_key, place.slice(), key), .chain = try .from(chain) };
