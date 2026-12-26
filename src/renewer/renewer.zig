@@ -51,6 +51,8 @@ pub const InitError = challenge_proof.NameError || error{
     OwnerMissing,
     /// The owner, the profile or the URL is longer than its limit.
     TooLong,
+    /// A key of the storage is all zeros, so the program never set it.
+    StorageKeyMissing,
 };
 
 /// What the program must do next. Each step but `wait` and `rest` has an answer, and the program gives it before
@@ -198,6 +200,7 @@ pub const Renewer = struct {
         if (options.owner.len == 0) return error.OwnerMissing;
         if (options.owner.len > limits.owner_bytes_max or options.directory_url.len > limits.url_bytes_max) return error.TooLong;
         if (options.profile) |profile| if (profile.len > limits.profile_bytes_max) return error.TooLong;
+        if (!sealed_key.is_set(options.storage_key) or !sealed_key.is_set(options.account_storage_key)) return error.StorageKeyMissing;
         renewer.* = .{ .options = options.*, .holder = make_holder(options.crypto) };
     }
 

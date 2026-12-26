@@ -8,7 +8,7 @@ const limits = @import("limits.zig");
 const Address = colibri.client.Address;
 
 /// One connection is enough, because the library sends one request at a time.
-pub const Http = colibri.Client(.{ .quic = false, .tcp_connections = 1, .requests = 1, .connection_requests = 1 }, .hosted);
+pub const Http = colibri.Client(.{ .quic = false, .tcp_connections = 1, .requests = 1, .connection_requests = 1, .reactor = .hosted });
 
 /// Each slice must stay as long as the client.
 pub const Server = struct {

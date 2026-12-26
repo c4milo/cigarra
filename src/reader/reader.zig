@@ -32,6 +32,8 @@ pub const InitError = error{
     DirectoryUrlInvalid,
     /// The name is no host name in small letters, and no wildcard of one.
     NameInvalid,
+    /// The storage key is all zeros, so the program never set it.
+    StorageKeyMissing,
 };
 
 /// What the program must do next.
@@ -135,6 +137,7 @@ pub const Reader = struct {
     pub fn init(reader: *Reader, options: *const Options) InitError!void {
         if (!storage_object.is_directory_url(options.directory_url)) return error.DirectoryUrlInvalid;
         if (!name_module.is_valid(options.name)) return error.NameInvalid;
+        if (!sealed_key.is_set(options.storage_key)) return error.StorageKeyMissing;
         reader.* = .{ .options = options.* };
     }
 
