@@ -88,7 +88,7 @@ pub const object_version_bytes_max = 128;
 pub const owner_bytes_max = 64;
 /// The longest name of an error of the storage, in bytes.
 pub const storage_error_bytes_max = 64;
-/// How often a read or a write of the storage is tried before the library rests.
+/// How often a read or a write of the storage is tried before the library waits for the next check.
 pub const storage_tries_max = 3;
 
 /// The orders of one certificate in `orders_period_ms`. Let's Encrypt takes 300 from one account in 3 hours, so
@@ -107,8 +107,8 @@ pub const retry_wait_ms_max = 7 * time.day_ms;
 /// How far the clock of one copy may be before the one of another. A ledger with a later time than this means that
 /// a clock is wrong, and then nobody can count what happened in a period.
 pub const clock_difference_ms_max = time.hour_ms;
-/// The longest rest. A clock that was wrong and is right again then stops nobody for longer.
-pub const rest_ms_max = time.day_ms;
+/// The longest wait for the next check. A clock that was wrong and is right again then stops nobody for longer.
+pub const check_wait_ms_max = time.day_ms;
 /// How long an order that does not end is continued. Then a new one takes its place.
 pub const order_age_ms_max = 2 * time.day_ms;
 /// How long a copy of the program may work before another one takes over. It saves time and no more: the
@@ -119,8 +119,8 @@ pub const claim_ms = 10 * time.minute_ms;
 pub const proofs_max = 4;
 /// The wait after a proof could not be taken away, before the next try.
 pub const removal_wait_ms = time.hour_ms;
-/// The rest after the storage or the authority's directory failed, and after a trouble that a person must end.
-pub const trouble_wait_ms = time.minute_ms;
+/// The wait after the storage or the authority's directory failed, and after a failure that a person must end.
+pub const failure_wait_ms = time.minute_ms;
 pub const person_wait_ms = time.hour_ms;
 /// The alarm comes when less than this part of the lifetime is left: 12 days of 45, 3 days after the renewal.
 pub const alarm_lifetime_numerator = 4;
@@ -150,7 +150,7 @@ pub const proof_look_wait_ms_max = 15 * time.second_ms;
 /// How often each one is asked at most, also when the clock goes back.
 pub const proof_looks_max = 30;
 /// A name server that never answers is left out after this many looks, when another one shows the proof.
-pub const name_server_silences_max = 3;
+pub const name_server_timeouts_max = 3;
 /// How long a resolver may keep the record of a proof, in seconds. It is the shortest time that Cloudflare takes.
 pub const proof_ttl_seconds = 60;
 /// The requests of one look for a file: the first one, one for each redirect, and one more when nobody answers at an

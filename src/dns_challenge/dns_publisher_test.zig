@@ -24,7 +24,7 @@ const never = std.math.maxInt(Time) / 2;
 
 const Server = struct {
     address: []const u8,
-    /// When it shows the record, in milliseconds after it was written. Null for a server that is silent.
+    /// When it shows the record, in milliseconds after it was written. Null for a server that never answers.
     delay_ms: ?Time = 0,
     /// When it stops to answer.
     stops_after_ms: Time = never,
@@ -34,7 +34,7 @@ const World = struct {
     entries: []const Entry,
     servers: []const Server,
     /// How often the resolvers, and the provider, give no answer first.
-    silences: u32 = 0,
+    timeouts: u32 = 0,
     /// The resolvers never have an answer about this name.
     broken_name: []const u8 = "broken.test",
     write_failures: u32 = 0,
@@ -96,7 +96,7 @@ const World = struct {
         world.asked += 1;
         if (ask.question.kind == .txt) return world.answer_look(publisher, ask);
         std.debug.assert(ask.config == &resolvers);
-        if (world.asked <= world.silences) return publisher.unanswered(&failure_of(error.Timeout), world.now);
+        if (world.asked <= world.timeouts) return publisher.unanswered(&failure_of(error.Timeout), world.now);
         if (ask.question.name.equal(&(cocuyo.Name.parse(world.broken_name) catch unreachable))) return publisher.unanswered(&failure_of(error.Timeout), world.now);
         for (world.entries) |*entry| {
             const name = cocuyo.Name.parse(entry.name) catch unreachable;
@@ -209,14 +209,14 @@ test "a name server with a name that cannot be looked up is left out after some 
     // The alias, the names up to the zone, each family of the first server, and those of the second.
     try testing.expectEqual(1 + 3 + 2 * limits.publish_tries_max + 2 + 1, world.asked);
     world = .{ .entries = zone[0..2], .servers = servers, .broken_name = "n1.dns.test" };
-    try world.expect_failure(.resolver_unwell);
+    try world.expect_failure(.resolver_unavailable);
     try testing.expectEqual(0, world.writes);
 }
 
-test "a silent name server is left out when another one shows the proof" {
+test "a name server that never answers is left out when another one shows the proof" {
     var world: World = .{ .entries = zone, .servers = &.{ .{ .address = "192.0.2.1", .delay_ms = null }, .{ .address = "2001:db8::2" } } };
     try testing.expectEqual(.done, try world.run(.publish));
-    try testing.expectEqual(1 + limits.name_server_silences_max, world.looks);
+    try testing.expectEqual(1 + limits.name_server_timeouts_max, world.looks);
     world = .{ .entries = zone, .servers = &.{ .{ .address = "192.0.2.1", .delay_ms = null }, .{ .address = "2001:db8::2", .delay_ms = null } } };
     try world.expect_failure(.not_visible);
 }
@@ -285,12 +285,12 @@ test "nothing is written for a name with no zone or no name server that has an a
 }
 
 test "a resolver or a provider that fails for a moment is asked again" {
-    var world: World = .{ .entries = zone, .servers = servers, .silences = limits.publish_tries_max - 1, .write_failures = limits.publish_tries_max - 1 };
+    var world: World = .{ .entries = zone, .servers = servers, .timeouts = limits.publish_tries_max - 1, .write_failures = limits.publish_tries_max - 1 };
     try testing.expectEqual(.done, try world.run(.publish));
-    world = .{ .entries = zone, .servers = servers, .silences = limits.publish_tries_max };
-    try world.expect_failure(.resolver_unwell);
+    world = .{ .entries = zone, .servers = servers, .timeouts = limits.publish_tries_max };
+    try world.expect_failure(.resolver_unavailable);
     world = .{ .entries = zone, .servers = servers, .write_failures = limits.publish_tries_max };
-    try world.expect_failure(.provider_unwell);
+    try world.expect_failure(.provider_unavailable);
     world = .{ .entries = zone, .servers = servers, .is_refused = true };
     try world.expect_failure(.change_refused);
     try testing.expectEqual(1, world.writes);

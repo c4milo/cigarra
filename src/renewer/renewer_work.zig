@@ -23,7 +23,7 @@ pub fn choose(renewer: *Renewer, now: Time) void {
         return;
     };
     const work = ledger_module.decide(&renewer.ledger, &renewer.holder, now);
-    if (work == .rest) return renewer.rest_until(.{ .until = work.rest }, now);
+    if (work == .next_check) return renewer.check_at(.{ .until = work.next_check }, now);
     if (work == .remove_proof) {
         renewer.proof = .of_content(renewer.options.name, &renewer.ledger.proofs.slice()[0]);
         renewer.state = .removing;
@@ -51,7 +51,7 @@ pub fn choose(renewer: *Renewer, now: Time) void {
 
 pub fn take_directory(renewer: *Renewer, response: *const message.Response, now: Time) void {
     renewer.directory = authority_directory.read(response, now, renewer.options.crypto.features) catch
-        return renewer.stop_with(.authority_unwell, now);
+        return renewer.stop_with(.authority_unavailable, now);
     choose(renewer, now);
 }
 

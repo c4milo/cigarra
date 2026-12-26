@@ -28,7 +28,7 @@ fn with_order(now: time_module.Time) !Ledger {
 
 test "a claim stops another copy until it runs out, and not its own" {
     const ledger = try with_order(start);
-    try testing.expectEqual(start + 10 * minute, decide(&ledger, &other, start).rest);
+    try testing.expectEqual(start + 10 * minute, decide(&ledger, &other, start).next_check);
     try testing.expectEqual(.go_on, decide(&ledger, &mine, start));
     try testing.expectEqual(.go_on, decide(&ledger, &other, start + 10 * minute));
     // The copy that wrote the claim had a clock an hour ahead.
@@ -42,7 +42,7 @@ test "each failure in a row waits longer, up to a day" {
         ledger.begin_attempt(now);
         try ledger.order.set("https://ca.test/orders/1");
         ledger.fail(&.{ .reason = .challenge_failed }, now);
-        try testing.expectEqual(now + wait, decide(&ledger, &mine, now).rest);
+        try testing.expectEqual(now + wait, decide(&ledger, &mine, now).next_check);
         now += wait;
         try testing.expectEqual(.order, decide(&ledger, &mine, now));
     }
@@ -53,16 +53,16 @@ test "each failure in a row waits longer, up to a day" {
 test "a time that the authority gives is kept when it is later than our own" {
     var ledger = try with_order(start);
     ledger.fail(&.{ .reason = .rate_limited, .until = start + 5 * day }, start);
-    try testing.expectEqual(start + 5 * day, decide(&ledger, &other, start).rest);
+    try testing.expectEqual(start + 5 * day, decide(&ledger, &other, start).next_check);
     ledger = try with_order(start);
     ledger.fail(&.{ .reason = .rate_limited, .until = start + 1 }, start);
-    try testing.expectEqual(start + minute, decide(&ledger, &other, start).rest);
+    try testing.expectEqual(start + minute, decide(&ledger, &other, start).next_check);
 }
 
 test "an order goes on after a failure that did not end it, and for two days at most" {
     for ([_]ledger_module.Work{ .go_on, .order }, [_]time_module.Time{ hour, limits.order_age_ms_max }) |work, age| {
         var ledger = try with_order(start);
-        ledger.fail(&.{ .reason = .authority_unwell }, start + age);
+        ledger.fail(&.{ .reason = .authority_unavailable }, start + age);
         try testing.expectEqual(work, decide(&ledger, &other, start + age + minute));
     }
     var ledger = try with_order(start);
@@ -77,7 +77,7 @@ test "no more than 4 orders in 3 hours, and 3 certificates in 7 days" {
         ledger.begin_attempt(start + @as(i64, @intCast(number)));
         ledger.claimed_until = null;
     }
-    try testing.expectEqual(start + 3 * hour, decide(&ledger, &mine, start + 4).rest);
+    try testing.expectEqual(start + 3 * hour, decide(&ledger, &mine, start + 4).next_check);
     try testing.expectEqual(.order, decide(&ledger, &mine, start + 3 * hour));
 
     ledger = .{};
@@ -88,7 +88,7 @@ test "no more than 4 orders in 3 hours, and 3 certificates in 7 days" {
         ledger.save_key(&.{ .len = 1 }, now);
         ledger.fail(&.{ .reason = .certificate_wrong }, now);
     }
-    try testing.expectEqual(start + 7 * day, decide(&ledger, &mine, start + 4 * day).rest);
+    try testing.expectEqual(start + 7 * day, decide(&ledger, &mine, start + 4 * day).next_check);
     try testing.expectEqual(.order, decide(&ledger, &mine, start + 7 * day));
 }
 
@@ -99,10 +99,10 @@ test "a certificate is asked about, and then renewed when it is due" {
     try testing.expectEqual(.ask, decide(&ledger, &mine, start));
     ledger.renew_at = start + 30 * day;
     ledger.ask_at = start + day;
-    try testing.expectEqual(start + day, decide(&ledger, &mine, start).rest);
+    try testing.expectEqual(start + day, decide(&ledger, &mine, start).next_check);
     try testing.expectEqual(.ask, decide(&ledger, &mine, start + day));
     ledger.ask_at = start + 30 * day + hour;
-    try testing.expectEqual(start + 30 * day, decide(&ledger, &mine, start + 30 * day - hour).rest);
+    try testing.expectEqual(start + 30 * day, decide(&ledger, &mine, start + 30 * day - hour).next_check);
     try testing.expectEqual(.order, decide(&ledger, &mine, start + 30 * day));
 
     try testing.expectEqualStrings("a.b", ledger.replaces().?);
@@ -162,18 +162,18 @@ test "the proof of an order that ended goes before other work, and one that stay
     ledger.fail(&.{ .reason = .challenge_failed }, start);
     try testing.expectEqual(.remove_proof, decide(&ledger, &other, start));
     ledger.keep_proof(&try .from("digest"), start);
-    try testing.expectEqual(start + minute, decide(&ledger, &mine, start).rest);
+    try testing.expectEqual(start + minute, decide(&ledger, &mine, start).next_check);
     try testing.expectEqual(.order, decide(&ledger, &mine, start + minute));
     try testing.expectEqual(.remove_proof, decide(&ledger, &mine, start + hour));
     ledger.finish(&.{ .not_before = start, .not_after = start + 45 * day, .id = .{} });
     ledger.renew_at = start + 30 * day;
     ledger.ask_at = start + day;
-    try testing.expectEqual(start + hour, decide(&ledger, &mine, start).rest);
+    try testing.expectEqual(start + hour, decide(&ledger, &mine, start).next_check);
     // No right clock wrote this time.
     ledger.remove_proofs_at = start + 3 * hour;
     try testing.expectEqual(.remove_proof, decide(&ledger, &mine, start));
     ledger.forget_proof(&try .from("digest"));
-    try testing.expectEqual(start + day, decide(&ledger, &mine, start).rest);
+    try testing.expectEqual(start + day, decide(&ledger, &mine, start).next_check);
 }
 
 test "a proof that stays goes behind the others, and the oldest of too many is forgotten" {

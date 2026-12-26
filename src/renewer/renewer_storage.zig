@@ -38,7 +38,7 @@ fn object_of(renewer: *const Renewer) Object {
         .account_read, .account_write => .account,
         .first_number_read, .current_read, .current_write => .current,
         .certificate_write, .certificate_check => .{ .certificate = renewer.ledger.number },
-        .directory_read, .renewal_ask, .issuing, .removing, .resting => unreachable, // They touch no storage.
+        .directory_read, .renewal_ask, .issuing, .removing, .idle => unreachable, // They touch no storage.
     };
 }
 

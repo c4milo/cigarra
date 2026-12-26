@@ -31,7 +31,7 @@ pub fn receive(issuance: *Issuance, response: *const message.Response, now: Time
     const until = retry_time(response, now);
     if (!response.is_success()) return take_problem(issuance, response, now);
     if (awaited == .answer) return take_answer(issuance, response, now);
-    if (issuance.nonce.is_empty()) stop(issuance, .{ .reason = .authority_unwell, .until = until });
+    if (issuance.nonce.is_empty()) stop(issuance, .{ .reason = .authority_unavailable, .until = until });
 }
 
 fn retry_time(response: *const message.Response, now: Time) ?Time {
@@ -53,7 +53,7 @@ fn take_answer(issuance: *Issuance, response: *const message.Response, now: Time
         .reason = switch (err) {
             error.ChallengeNotOffered => .challenge_not_offered,
             // An authority that writes what nobody can read is broken, and may be well later.
-            else => .authority_unwell,
+            else => .authority_unavailable,
         },
         .until = retry_time(response, now),
     });
@@ -196,7 +196,7 @@ const gone = 410;
 fn reason_of(issuance: *const Issuance, status: u16, problem: *const problem_module.Problem) Reason {
     return switch (problem.kind) {
         .rate_limited => .rate_limited,
-        .bad_nonce, .server_internal => .authority_unwell,
+        .bad_nonce, .server_internal => .authority_unavailable,
         .already_replaced => .replaces_refused,
         .account_does_not_exist, .user_action_required => .account_refused,
         .invalid_profile, .rejected_identifier, .unsupported_identifier => .request_refused,
@@ -208,14 +208,14 @@ fn reason_of_status(issuance: *const Issuance, status: u16, is_acme: bool) Reaso
     if (status == too_many_requests) return .rate_limited;
     // An answer with no problem of ACME is from a proxy before the authority, or answers a HEAD, which has no body.
     // It says nothing about the order.
-    if (status >= 500 or !is_acme) return .authority_unwell;
+    if (status >= 500 or !is_acme) return .authority_unavailable;
     switch (issuance.state) {
         .account => return .account_refused,
         .order => return if (issuance.options.replaces == null) .request_refused else .replaces_refused,
         else => {},
     }
     // The authority may have made a certificate of the key. Only the order itself says that it did not.
-    if (issuance.has_key) return .authority_unwell;
+    if (issuance.has_key) return .authority_unavailable;
     const is_gone = status == not_found or status == gone;
     return if (is_gone and issuance.state != .finalize) .order_ended else .request_refused;
 }
@@ -227,7 +227,7 @@ pub fn lose(issuance: *Issuance, now: Time) void {
     issuance.nonce_tries = 0;
     // A second order could count twice against a limit, so the program's own count decides about it.
     const may_have_ordered = awaited == .answer and issuance.state == .order;
-    if (may_have_ordered or issuance.lost_answers == limits.lost_answers_max) return stop(issuance, .{ .reason = .authority_unwell });
+    if (may_have_ordered or issuance.lost_answers == limits.lost_answers_max) return stop(issuance, .{ .reason = .authority_unavailable });
     issuance.quiet_until = now + backoff(issuance.lost_answers);
     issuance.lost_answers += 1;
     if (awaited == .nonce) return;

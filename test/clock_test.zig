@@ -45,7 +45,7 @@ test "a clock that was a year ahead for a day costs one certificate at most" {
     // Nobody can count what the wrong clock wrote, so a person looks before the next order.
     try world.run_until(start + 32 * day);
     const report = copy.renewer.report(world.authority.now);
-    try testing.expectEqual(.clock_wrong, report.trouble.?);
+    try testing.expectEqual(.clock_wrong, report.failure.?);
     try testing.expect(report.needs_person);
     try testing.expectEqual(1, world.authority.certificates_made);
     try world.remove(.ledger);
@@ -54,16 +54,16 @@ test "a clock that was a year ahead for a day costs one certificate at most" {
     try testing.expectEqual(2, world.authority.certificates_made);
 }
 
-test "a clock that goes back a year while the program rests stops nothing" {
+test "a clock that goes back a year while the program waits stops nothing" {
     var world: World = undefined;
     try world.init(3);
     defer world.deinit();
     const copy = try world.add_copy();
     copy.clock_ms = year;
-    // The rest begins with this clock, and the next look at it is an ordinary one.
+    // The wait begins with this clock, and the next look at it is an ordinary one.
     try world.run_until(start + minute);
-    try testing.expect(copy.renewer.state == .resting);
-    try testing.expect(copy.renewer.next(world.authority.now) != .rest);
+    try testing.expect(copy.renewer.state == .idle);
+    try testing.expect(copy.renewer.next(world.authority.now) != .next_check);
 }
 
 test "a wait of a hundred years is one of a week" {

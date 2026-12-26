@@ -17,8 +17,8 @@ test "each refusal has its reason and its time" {
     const cases = [_]struct { response: Response, reason: cigarra.issuance.Reason }{
         .{ .response = problem_with(429, "rateLimited"), .reason = .rate_limited },
         .{ .response = problem_with(429, ""), .reason = .rate_limited },
-        .{ .response = problem_with(500, "serverInternal"), .reason = .authority_unwell },
-        .{ .response = problem_with(503, ""), .reason = .authority_unwell },
+        .{ .response = problem_with(500, "serverInternal"), .reason = .authority_unavailable },
+        .{ .response = problem_with(503, ""), .reason = .authority_unavailable },
         .{ .response = problem_with(409, "alreadyReplaced"), .reason = .replaces_refused },
         .{ .response = problem_with(400, "accountDoesNotExist"), .reason = .account_refused },
         .{ .response = problem_with(403, "userActionRequired"), .reason = .account_refused },
@@ -53,7 +53,7 @@ test "an order with a key may have a certificate, so only the order itself ends 
             try desk.init(order_url);
             if (!std.mem.eql(u8, url, order_url)) try desk.answer(order_url, order_with("valid"));
             try desk.answer(url, response);
-            try testing.expectEqual(.authority_unwell, desk.issuance.next(desk.now).stopped.reason);
+            try testing.expectEqual(.authority_unavailable, desk.issuance.next(desk.now).stopped.reason);
         }
     }
     var desk: Desk = undefined;
@@ -63,7 +63,7 @@ test "an order with a key may have a certificate, so only the order itself ends 
 }
 
 test "a refused nonce says nothing about the order" {
-    for ([_]u16{ 403, 404, 429 }, [_]cigarra.issuance.Reason{ .authority_unwell, .authority_unwell, .rate_limited }) |status, reason| {
+    for ([_]u16{ 403, 404, 429 }, [_]cigarra.issuance.Reason{ .authority_unavailable, .authority_unavailable, .rate_limited }) |status, reason| {
         var desk: Desk = undefined;
         try desk.init(order_url);
         try desk.answer(order_url, .{ .status = 200, .body = order_with("valid").body });
@@ -77,7 +77,7 @@ test "only the authority itself refuses the certificate to replace" {
         .{ .response = problem_with(404, "malformed"), .reason = .replaces_refused },
         .{ .response = problem_with(403, "unauthorized"), .reason = .replaces_refused },
         .{ .response = problem_with(400, "rejectedIdentifier"), .reason = .request_refused },
-        .{ .response = .{ .status = 403, .retry_after = "600", .body = "<html>" }, .reason = .authority_unwell },
+        .{ .response = .{ .status = 403, .retry_after = "600", .body = "<html>" }, .reason = .authority_unavailable },
     };
     for (cases) |case| {
         var desk: Desk = undefined;
@@ -94,7 +94,7 @@ test "an order at another host is not saved" {
     var response = order_with("pending");
     response.location = "https://b.test/orders/0";
     try desk.answer("https://ca.test/order", response);
-    try desk.expect_stop(.authority_unwell, null);
+    try desk.expect_stop(.authority_unavailable, null);
 }
 
 test "a finalize that leaves the order ready is not repeated at once" {
@@ -139,7 +139,7 @@ test "a file that is no chain of at most 8 certificates is not the certificate" 
         for (0..case.pairs) |_| try file.appendSlice(arena.allocator(), chain);
         try desk.answer(order_url, order_with("valid"));
         try desk.answer("https://ca.test/c", .{ .status = 200, .body = file.items });
-        if (case.is_right) try testing.expectEqualStrings(file.items, desk.issuance.next(desk.now).done.chain) else try desk.expect_stop(.authority_unwell, null);
+        if (case.is_right) try testing.expectEqualStrings(file.items, desk.issuance.next(desk.now).done.chain) else try desk.expect_stop(.authority_unavailable, null);
     }
 }
 
@@ -148,7 +148,7 @@ test "a new order whose answer is lost is not sent again" {
     try desk.init(null);
     try desk.expect_request("https://ca.test/order");
     desk.issuance.lost(desk.now);
-    try desk.expect_stop(.authority_unwell, null);
+    try desk.expect_stop(.authority_unavailable, null);
 }
 
 test "after a lost finalize, the issuance looks at the order" {
@@ -203,7 +203,7 @@ test "a nonce is sent once, and the authority may refuse three" {
     try desk.init(order_url);
     try desk.refuse_nonces(order_url);
     try desk.answer(order_url, problem_with(400, "badNonce"));
-    try desk.expect_stop(.authority_unwell, desk.now + 10 * minute);
+    try desk.expect_stop(.authority_unavailable, desk.now + 10 * minute);
 }
 
 test "the refused nonces of one request do not count for the next one" {

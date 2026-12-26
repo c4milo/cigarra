@@ -87,7 +87,7 @@ pub const Reason = enum {
     /// A limit of the authority is reached.
     rate_limited,
     /// The authority failed, or its answers were lost. Continue later, from the saved order if there is one.
-    authority_unwell,
+    authority_unavailable,
     /// The authority needs more time. Continue later from the saved order.
     slow,
     /// The authority did not find the proof. It counts as a failed validation.

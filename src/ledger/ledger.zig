@@ -173,7 +173,7 @@ pub const Ledger = struct {
 
     fn can_continue(ledger: *const Ledger, reason: Reason, now: Time) bool {
         const is_open = switch (reason) {
-            .rate_limited, .authority_unwell, .slow, .proof_unpublished, .clock_wrong => true,
+            .rate_limited, .authority_unavailable, .slow, .proof_unpublished, .clock_wrong => true,
             // The same key gets the same account again, and the order is still there.
             .account_refused => true,
             .challenge_failed, .order_ended, .key_missing, .replaces_refused, .request_refused, .challenge_not_offered, .certificate_wrong => false,
@@ -196,7 +196,7 @@ fn is_certificate_id(text: []const u8) bool {
 /// What a copy of the program does next about the certificate.
 pub const Work = union(enum) {
     /// Nothing before this time.
-    rest: Time,
+    next_check: Time,
     /// Ask the authority when to renew.
     ask,
     /// Count a new attempt, and order.
@@ -211,24 +211,24 @@ pub const Work = union(enum) {
 };
 
 pub fn decide(ledger: *const Ledger, holder: *const Holder, now: Time) Work {
-    if (claim_of_another(ledger, holder, now)) |until| return .{ .rest = until };
+    if (claim_of_another(ledger, holder, now)) |until| return .{ .next_check = until };
     // The authority may still look for the proof of an order that is open.
     if (ledger.proofs.len == 0 or ledger.has_order()) return decide_order(ledger, now);
     const at = ledger.remove_proofs_at orelse return .remove_proof;
     if (now >= at or is_too_late(at, now, limits.removal_wait_ms)) return .remove_proof;
     // A proof that stays must not stop a renewal.
     const work = decide_order(ledger, now);
-    return if (work == .rest) .{ .rest = @min(work.rest, at) } else work;
+    return if (work == .next_check) .{ .next_check = @min(work.next_check, at) } else work;
 }
 
 fn decide_order(ledger: *const Ledger, now: Time) Work {
-    if (ledger.retry_at) |at| if (now < at and !is_too_late(at, now, limits.retry_wait_ms_max)) return .{ .rest = at };
+    if (ledger.retry_at) |at| if (now < at and !is_too_late(at, now, limits.retry_wait_ms_max)) return .{ .next_check = at };
     if (ledger.has_order()) return .go_on;
     if (ledger.current == null) return order_when_allowed(ledger, now);
     const plan = ledger.plan() orelse return .ask;
     if (plan.is_due(now)) return order_when_allowed(ledger, now);
     if (now >= plan.ask_at or is_too_late(plan.ask_at, now, limits.renewal_check_ms_max)) return .ask;
-    return .{ .rest = @min(plan.ask_at, plan.renew_at) };
+    return .{ .next_check = @min(plan.ask_at, plan.renew_at) };
 }
 
 /// Whether a time is later than a right clock can have written it, for a wait of at most `wait_ms_max`.
@@ -249,7 +249,7 @@ fn order_when_allowed(ledger: *const Ledger, now: Time) Work {
         for (times) |time| if (is_too_late(time, now, 0)) return .clock_wrong;
     }
     const at = @max(ledger.orders.next_free(limits.orders_period_ms), ledger.certificates.next_free(limits.certificates_period_ms));
-    return if (now < at) .{ .rest = at } else .order;
+    return if (now < at) .{ .next_check = at } else .order;
 }
 
 /// Whether a person must look: the certificate ends soon, or none ever came.

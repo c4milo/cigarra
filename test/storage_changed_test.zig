@@ -9,13 +9,13 @@ const start = world_module.start;
 const hour = cigarra.time.hour_ms;
 const day = cigarra.time.day_ms;
 
-/// Runs a new copy over the storage as it is, and gives the trouble that it has.
-fn trouble_after(world: *World, wait: cigarra.time.Time) !?cigarra.renewer.Trouble {
+/// Runs a new copy over the storage as it is, and gives the failure that it has.
+fn failure_after(world: *World, wait: cigarra.time.Time) !?cigarra.renewer.Failure {
     const copy = &world.copies.items[0];
     try world.start_copy(copy);
     copy.at = world.authority.now;
     try world.run_until(world.authority.now + wait);
-    return copy.renewer.report(world.authority.now).trouble;
+    return copy.renewer.report(world.authority.now).failure;
 }
 
 /// The ledger with one text in it changed.
@@ -33,7 +33,7 @@ test "a ledger whose parts do not fit together is refused, and orders nothing" {
     const ledger = world.object(.ledger).?;
     const requests = world.authority.handled;
     try world.put(.ledger, "{\"format\":2}");
-    try testing.expectEqual(.storage_unreadable, (try trouble_after(&world, hour / 2)).?);
+    try testing.expectEqual(.storage_unreadable, (try failure_after(&world, hour / 2)).?);
     for ([_][2][]const u8{
         .{ "\"number\":1", "\"number\":1,\"unknown\":1" },
         .{ "\"number\":1", "\"number\":0" },
@@ -49,7 +49,7 @@ test "a ledger whose parts do not fit together is refused, and orders nothing" {
     }) |change| {
         errdefer std.debug.print("the change: {s}\n", .{change[1]});
         try put_ledger_with(&world, ledger, change[0], change[1]);
-        try testing.expectEqual(.storage_unreadable, (try trouble_after(&world, hour / 2)).?);
+        try testing.expectEqual(.storage_unreadable, (try failure_after(&world, hour / 2)).?);
     }
     try testing.expectEqual(1, world.authority.orders.items.len);
     // Only the directory was asked for, for the two orders at a wrong URL.
@@ -87,7 +87,7 @@ test "current comes back within a day after somebody deleted it" {
     try testing.expectEqual(1, world.authority.certificates_made);
     try world.put(.current, "{}");
     try world.run_until(start + 4 * day);
-    try testing.expectEqual(.storage_unreadable, copy.renewer.report(world.authority.now).trouble.?);
+    try testing.expectEqual(.storage_unreadable, copy.renewer.report(world.authority.now).failure.?);
 }
 
 test "a certificate of another order is not written over" {
@@ -103,7 +103,7 @@ test "a certificate of another order is not written over" {
     const body = other.object(.{ .certificate = 1 }).?;
     try world.put(.{ .certificate = 1 }, body);
     try world.run_until(start + hour / 2);
-    try testing.expectEqual(.number_taken, copy.renewer.report(world.authority.now).trouble.?);
+    try testing.expectEqual(.number_taken, copy.renewer.report(world.authority.now).failure.?);
     try testing.expectEqualStrings(body, world.object(.{ .certificate = 1 }).?);
     try testing.expectEqual(null, world.object(.current));
 }

@@ -1,5 +1,5 @@
 //! One copy of a program that keeps a certificate valid: for a year, after a fault or a crash at each step, and
-//! with each trouble that a person must end.
+//! with each failure that a person must end.
 const std = @import("std");
 const cigarra = @import("cigarra");
 const authority_module = @import("authority.zig");
@@ -115,7 +115,7 @@ test "a storage that is down for three days costs no certificate" {
     try world.run_until(start + 28 * day);
     world.storage.is_down = true;
     try world.run_until(start + 31 * day);
-    try testing.expectEqual(cigarra.renewer.Trouble.storage_unwell, copy.last_rest.?.trouble.?);
+    try testing.expectEqual(cigarra.renewer.Failure.storage_unavailable, copy.last_check.?.failure.?);
     world.storage.is_down = false;
     try expect_two_certificates(&world);
 }
@@ -165,16 +165,16 @@ test "a wrong proof is tried a few times a day, and then the certificate comes" 
     }
 }
 
-/// Runs a copy again after a first one, and gives the trouble that it has.
-fn trouble_of(world: *World, copy: *world_module.Copy) !?cigarra.renewer.Trouble {
+/// Runs a copy again after a first one, and gives the failure that it has.
+fn failure_of(world: *World, copy: *world_module.Copy) !?cigarra.renewer.Failure {
     try world.start_copy(copy);
     copy.at = world.authority.now;
-    copy.last_rest = null;
+    copy.last_check = null;
     try world.run_until(world.authority.now + 20 * minute);
     const report = copy.renewer.report(world.authority.now);
-    try testing.expectEqual(copy.last_rest.?.trouble, report.trouble);
-    try testing.expectEqual(report.trouble != null, report.needs_person);
-    return report.trouble;
+    try testing.expectEqual(copy.last_check.?.failure, report.failure);
+    try testing.expectEqual(report.failure != null, report.needs_person);
+    return report.failure;
 }
 
 test "a renewer takes no storage key of zeros" {
@@ -198,23 +198,23 @@ test "what a person must end stops the program before an order" {
     const good = world.object(.ledger).?;
 
     copy.owner = "sign-in";
-    try testing.expectEqual(.owned_by_another, (try trouble_of(&world, copy)).?);
+    try testing.expectEqual(.owned_by_another, (try failure_of(&world, copy)).?);
     copy.owner = "us proxies";
-    try testing.expectEqual(null, try trouble_of(&world, copy));
+    try testing.expectEqual(null, try failure_of(&world, copy));
     copy.storage_key = &@splat(9);
-    try testing.expectEqual(.key_unreadable, (try trouble_of(&world, copy)).?);
+    try testing.expectEqual(.key_unreadable, (try failure_of(&world, copy)).?);
     copy.storage_key = &world_module.storage_key;
-    try testing.expectEqual(null, try trouble_of(&world, copy));
+    try testing.expectEqual(null, try failure_of(&world, copy));
 
     // Somebody deletes the ledger: the numbers go on after the certificate that is there.
     try world.remove(.ledger);
-    try testing.expectEqual(null, try trouble_of(&world, copy));
+    try testing.expectEqual(null, try failure_of(&world, copy));
     try testing.expect(world.object(.{ .certificate = 1 }) != null and world.object(.{ .certificate = 2 }) != null);
     try testing.expectEqual(2, world.authority.certificates_made);
 
     try world.put(.ledger, good);
     try world.remove(.ledger);
     try world.put(.account, "{\"format\":1,\"key\":\"AAAA\"}");
-    try testing.expectEqual(.key_unreadable, (try trouble_of(&world, copy)).?);
+    try testing.expectEqual(.key_unreadable, (try failure_of(&world, copy)).?);
     try testing.expectEqual(2, world.authority.certificates_made);
 }

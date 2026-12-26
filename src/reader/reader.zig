@@ -43,7 +43,7 @@ pub const Step = union(enum) {
     /// Use this certificate for each new connection. It has no answer: call `next` again.
     use: Use,
     /// There is nothing to do before this time.
-    rest: Rest,
+    next_check: NextCheck,
 };
 
 pub const Use = struct {
@@ -55,15 +55,15 @@ pub const Use = struct {
     copy: []const u8,
 };
 
-pub const Rest = struct {
+pub const NextCheck = struct {
     until: Time,
-    trouble: ?Trouble = null,
+    failure: ?Failure = null,
 };
 
 /// Why the last look gave no certificate. The one in use stays in use.
-pub const Trouble = enum {
+pub const Failure = enum {
     /// The storage failed. The reader tries again.
-    storage_unwell,
+    storage_unavailable,
     /// The storage has no certificate for the name. The renewer has not put the first one there, or the name or
     /// the directory is another one than the renewer's.
     certificate_missing,
@@ -78,14 +78,14 @@ pub const Trouble = enum {
     /// The certificate was issued before the one in use. A person must look: somebody put an old one back.
     certificate_older,
 
-    pub fn needs_person(trouble: Trouble) bool {
-        return switch (trouble) {
-            .storage_unwell, .certificate_missing => false,
+    pub fn needs_person(failure: Failure) bool {
+        return switch (failure) {
+            .storage_unavailable, .certificate_missing => false,
             .storage_unreadable, .key_unreadable, .certificate_wrong, .dates_wrong, .certificate_older => true,
         };
     }
 
-    fn of(err: stored_certificate.OpenError) Trouble {
+    fn of(err: stored_certificate.OpenError) Failure {
         return switch (err) {
             error.RecordUnreadable, error.ChainUnreadable => .storage_unreadable,
             error.KeyUnreadable => .key_unreadable,
@@ -94,8 +94,8 @@ pub const Trouble = enum {
         };
     }
 
-    fn wait_ms(trouble: Trouble) Time {
-        return if (trouble.needs_person()) limits.reader_check_ms else limits.trouble_wait_ms;
+    fn wait_ms(failure: Failure) Time {
+        return if (failure.needs_person()) limits.reader_check_ms else limits.failure_wait_ms;
     }
 };
 
@@ -106,15 +106,15 @@ pub const Report = struct {
     /// When the certificate in use ends.
     not_after: ?Time,
     /// What was wrong at the last look.
-    trouble: ?Trouble,
-    /// A person must look: the certificate in use ends soon, or no first one came, or the trouble is one that stays.
+    failure: ?Failure,
+    /// A person must look: the certificate in use ends soon, or no first one came, or the failure is one that stays.
     needs_person: bool,
 };
 
 /// It has about 70 KiB.
 pub const Reader = struct {
     options: Options,
-    state: enum { current_read, certificate_read, using, resting } = .current_read,
+    state: enum { current_read, certificate_read, using, idle } = .current_read,
     /// Whether the last step waits for its answer.
     is_awaiting: bool = false,
 
@@ -125,12 +125,12 @@ pub const Reader = struct {
     number: ?u64 = null,
     /// The number that `current` had at the last look.
     new_number: u64 = 0,
-    /// The looks in a row that gave trouble.
+    /// The checks in a row that failed.
     failures: u32 = 0,
 
-    rest: Rest = .{ .until = 0 },
-    /// When the rest began. A clock that went back ends it.
-    rest_began: Time = 0,
+    next_check: NextCheck = .{ .until = 0 },
+    /// When the wait began. A clock that went back ends it.
+    wait_began: Time = 0,
     path: storage_object.Path = .{},
     copy: Text(limits.reader_copy_bytes_max) = .{},
 
@@ -156,22 +156,22 @@ pub const Reader = struct {
         try reader.open_new(body, now);
         reader.use_new(body);
         // The storage may have a newer one.
-        reader.rest = .{ .until = now };
-        reader.rest_began = now;
+        reader.next_check = .{ .until = now };
+        reader.wait_began = now;
     }
 
     pub fn next(reader: *Reader, now: Time) Step {
         std.debug.assert(!reader.is_awaiting);
-        const is_rested = now >= reader.rest.until or now < reader.rest_began;
-        if (reader.state == .resting and is_rested) reader.state = .current_read;
+        const is_due = now >= reader.next_check.until or now < reader.wait_began;
+        if (reader.state == .idle and is_due) reader.state = .current_read;
         // The program has the new certificate now, so nobody needs the key of the last one.
         if (reader.state != .using) reader.free_place().wipe();
         switch (reader.state) {
             .using => {
-                reader.state = .resting;
+                reader.state = .idle;
                 return .{ .use = .{ .certificate = reader.certificate().?, .copy = reader.copy.slice() } };
             },
-            .resting => return .{ .rest = reader.rest },
+            .idle => return .{ .next_check = reader.next_check },
             .current_read, .certificate_read => {
                 reader.path = reader.path_of(if (reader.state == .current_read) .current else .{ .certificate = reader.new_number });
                 reader.is_awaiting = true;
@@ -185,23 +185,23 @@ pub const Reader = struct {
         switch (reader.state) {
             .current_read => reader.found_current(body, now),
             .certificate_read => {
-                reader.open_new(body, now) catch |err| return reader.rest_with(.of(err), now);
-                if (reader.is_new_older()) return reader.rest_with(.certificate_older, now);
-                reader.rest_with(null, now);
+                reader.open_new(body, now) catch |err| return reader.check_later(.of(err), now);
+                if (reader.is_new_older()) return reader.check_later(.certificate_older, now);
+                reader.check_later(null, now);
                 reader.use_new(body);
             },
-            .using, .resting => unreachable, // Neither reads.
+            .using, .idle => unreachable, // Neither reads.
         }
     }
 
     pub fn absent(reader: *Reader, now: Time) void {
         reader.answered();
-        reader.rest_with(.certificate_missing, now);
+        reader.check_later(.certificate_missing, now);
     }
 
     pub fn unread(reader: *Reader, now: Time) void {
         reader.answered();
-        reader.rest_with(.storage_unwell, now);
+        reader.check_later(.storage_unavailable, now);
     }
 
     /// The certificate in use. Null until the first `use`.
@@ -212,19 +212,19 @@ pub const Reader = struct {
     pub fn report(reader: *const Reader, now: Time) Report {
         const used = if (reader.certificate()) |opened| &opened.certificate else null;
         const is_late = if (used) |known| now > renewal_plan.alarm_time(known) else reader.failures >= limits.alarm_failures;
-        const trouble = reader.rest.trouble;
+        const failure = reader.next_check.failure;
         return .{
             .number = reader.number,
             .not_after = if (used) |known| known.not_after else null,
-            .trouble = trouble,
-            .needs_person = is_late or (trouble != null and trouble.?.needs_person()),
+            .failure = failure,
+            .needs_person = is_late or (failure != null and failure.?.needs_person()),
         };
     }
 
     fn found_current(reader: *Reader, body: []const u8, now: Time) void {
-        const number = stored_certificate.read_number(body, reader.options.crypto.features) catch |err| return reader.rest_with(.of(err), now);
+        const number = stored_certificate.read_number(body, reader.options.crypto.features) catch |err| return reader.check_later(.of(err), now);
         // An object of a certificate never changes, so the same number is the same certificate.
-        if (number == reader.number) return reader.rest_with(null, now);
+        if (number == reader.number) return reader.check_later(null, now);
         reader.new_number = number;
         reader.state = .certificate_read;
     }
@@ -269,12 +269,12 @@ pub const Reader = struct {
         return storage_object.path_of(reader.options.directory_url, reader.options.name, object);
     }
 
-    fn rest_with(reader: *Reader, trouble: ?Trouble, now: Time) void {
-        reader.failures = if (trouble == null) 0 else reader.failures +| 1;
-        const wait_ms = if (trouble) |known| known.wait_ms() else limits.reader_check_ms;
-        reader.rest = .{ .until = now + wait_ms, .trouble = trouble };
-        reader.rest_began = now;
-        reader.state = .resting;
+    fn check_later(reader: *Reader, failure: ?Failure, now: Time) void {
+        reader.failures = if (failure == null) 0 else reader.failures +| 1;
+        const wait_ms = if (failure) |known| known.wait_ms() else limits.reader_check_ms;
+        reader.next_check = .{ .until = now + wait_ms, .failure = failure };
+        reader.wait_began = now;
+        reader.state = .idle;
     }
 
     fn answered(reader: *Reader) void {

@@ -19,7 +19,7 @@ test "a proof that could not be taken away is taken away later" {
     world.proofs_stay = true;
     try world.run_until(start + 3 * hour);
     try testing.expectEqual(1, world.proofs.count());
-    try testing.expectEqual(null, copy.renewer.report(world.authority.now).trouble);
+    try testing.expectEqual(null, copy.renewer.report(world.authority.now).failure);
     // Another run knows about it from the ledger alone.
     try world.start_copy(copy);
     world.proofs_stay = false;
