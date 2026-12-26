@@ -1,4 +1,4 @@
-//! What an authority says when it refuses a request (RFC 7807, RFC 8555 §6.7).
+//! What an authority says when it refuses a request (RFC 8555 §6.7, and RFC 9457, which replaced RFC 7807).
 const std = @import("std");
 const stdx = @import("stdx");
 const limits = @import("limits.zig");

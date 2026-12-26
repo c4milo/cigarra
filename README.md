@@ -48,7 +48,7 @@ storage, the *ledger*, which holds what was asked for and when. It gives you the
 - **One copy works at a time.** When it stops, another copy goes on with the same request 10 minutes later.
 - **A lost answer does no harm.** Cigarra looks at what happened before it repeats anything.
 
-The protocol between a program and Let's Encrypt is ACME, [RFC 8555](https://www.rfc-editor.org/rfc/rfc8555). Other certificate
+The protocol between a program and Let's Encrypt is ACME, [RFC 8555](docs/rfcs/rfc8555.txt). Other certificate
 authorities speak it too.
 
 ## Status
@@ -250,7 +250,8 @@ No test asks Let's Encrypt for anything.
 
 ## Contribute
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test a change. To report a security bug, read [SECURITY.md](SECURITY.md).
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test a change. [docs/rfcs/](docs/rfcs) holds the
+specifications that the code follows. To report a security bug, read [SECURITY.md](SECURITY.md).
 
 ## License
 
