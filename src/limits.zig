@@ -128,3 +128,35 @@ pub const alarm_failures = 3;
 pub const reader_check_ms = 5 * time.minute_ms;
 /// The copy that a program keeps on its own disk: the number of the certificate in a line, and its object.
 pub const reader_copy_bytes_max = object_bytes_max + 128;
+
+/// The aliases that lead from the name of a proof to the place of its record. DNS resolvers follow about as many.
+pub const aliases_max = 8;
+/// The name servers of a zone that are asked for a proof. Most zones have 2 to 4, and the root itself has 13.
+pub const name_servers_max = 16;
+/// How often a question to a resolver, or a change of a record, is tried, and the wait before the next try.
+pub const publish_tries_max = 3;
+pub const publish_wait_ms = 2 * time.second_ms;
+/// How long all the work for one proof may take. Name servers show a new record after seconds, and some after minutes.
+/// It ends well before `claim_ms`, when another copy goes on with the order.
+pub const publish_ms_max = 4 * time.minute_ms;
+/// The wait before the name servers are asked again. Each one is twice the last, up to the second value.
+pub const proof_look_wait_ms_min = time.second_ms;
+pub const proof_look_wait_ms_max = 15 * time.second_ms;
+/// How often each one is asked at most, also when the clock goes back.
+pub const proof_looks_max = 30;
+/// A name server that never answers is left out after this many looks, when another one shows the proof.
+pub const name_server_silences_max = 3;
+/// How long a resolver may keep the record of a proof, in seconds. It is the shortest time that Cloudflare takes.
+pub const proof_ttl_seconds = 60;
+/// Cloudflare's identifier of a zone, in bytes, and the longest one of a record.
+pub const cloudflare_zone_id_bytes = 32;
+pub const cloudflare_record_id_bytes_max = 32;
+/// The longest token of Cloudflare's API, in bytes. Its tokens have 40 to 53.
+pub const cloudflare_token_bytes_max = 256;
+/// The content of a record: one string of a TXT record (RFC 1035 §3.3).
+pub const cloudflare_content_bytes_max = 255;
+/// The path of a request to Cloudflare, and its body.
+pub const cloudflare_path_bytes_max = 512;
+pub const cloudflare_body_bytes_max = 1024;
+/// The records of one name that Cloudflare gives in one answer. A name of a proof has one or two.
+pub const cloudflare_records_max = 100;

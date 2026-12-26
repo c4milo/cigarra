@@ -1,5 +1,5 @@
-//! One request at a time to one host over HTTPS, and what came of it. The clients of the authority and of the
-//! storage are made of it. It opens no socket: the program's loop runs `Http`.
+//! One request at a time to one host over HTTPS, and what came of it. Each client of the library is made
+//! of it. It opens no socket: the program's loop runs `Http`.
 const std = @import("std");
 const colibri = @import("colibri");
 const stdx = @import("stdx");
