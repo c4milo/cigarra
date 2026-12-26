@@ -64,10 +64,10 @@ authorities speak it too.
 | HTTPS requests to Let's Encrypt | Works with Pebble, step-ca and Boulder |
 | Read and write Amazon S3 and other storages with its API | Works with MinIO. Not tried yet with Amazon S3 |
 | Load the newest certificate on each server | Works with MinIO |
-| Publish the proof in Cloudflare's DNS | Works with a stand-in for Cloudflare. Not tried yet with Cloudflare itself |
+| Publish the proof in Cloudflare's DNS | Works with Cloudflare |
 | Publish the proof in the DNS of another provider | Your program changes the record, and Cigarra looks it up |
 | Serve the proof from a web server, through a file in a public bucket | Works with Pebble and MinIO. Not tried yet with Cloudflare |
-| Certificates from Let's Encrypt itself | Not tried yet |
+| Certificates from Let's Encrypt itself | Works with its staging environment, through Cloudflare's DNS. Not tried yet in production |
 
 There is no release yet, and any name can change.
 
@@ -175,6 +175,10 @@ if (client.take_answer(now_ns)) |answer| switch (answer) {
     .lost => renewer.lost(now),
 };
 ```
+
+For Let's Encrypt, `trusted` must hold the root ISRG Root X2. The client checks three certificates of a chain at most,
+and the chain to ISRG Root X1 alone has four. The file `/etc/ssl/cert.pem` of macOS has no ISRG Root X2, but the
+system's keychain has it.
 
 ### Publish the proof in the DNS
 
@@ -433,6 +437,8 @@ says what to do. After a crash, give the saved account, order and key to `init`,
 - `zig build test` runs years of renewals against a simulated Let's Encrypt that enforces the limits above. It stops
   the program at each step, loses answers, and runs three copies at once.
 - `zig build pebble-check` gets and renews certificates from Pebble over real connections.
+- `zig build lets-encrypt-check` does the same with Let's Encrypt's staging environment and a real zone of Cloudflare.
+  You need a zone there and an API token. The check removes the record that it adds.
 - `zig build step-ca-check` does the same with [step-ca](https://github.com/smallstep/certificates), a private
   certificate authority that works differently: its certificates last a day, and it does not say when to renew.
 - `zig build boulder-check` does the same with [Boulder](https://github.com/letsencrypt/boulder), the software that
