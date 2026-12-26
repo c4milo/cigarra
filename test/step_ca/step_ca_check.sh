@@ -18,17 +18,8 @@ export CGO_ENABLED=0
 go_install "github.com/smallstep/certificates/cmd/step-ca@$version"
 go_install "$pebble_module/cmd/pebble-challtestsrv@$pebble_version"
 
-# make_certificate <name> <subject> [<issuer>]: a certificate authority with a P-256 key.
-make_certificate() {
-  # An older bash takes an empty array for one that is not set.
-  local issuer=()
-  (($# == 2)) || issuer=(-CA "$work/$3.pem" -CAkey "$work/$3.key")
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 2 -subj "/CN=$2" \
-    -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
-    ${issuer[@]+"${issuer[@]}"} -keyout "$work/$1.key" -out "$work/$1.pem" 2>>"$work/openssl.log"
-}
-make_certificate root "Test Root"
-make_certificate intermediate "Test Intermediate" root
+make_authority root "Test Root"
+make_authority intermediate "Test Intermediate" root
 
 cat >"$work/ca.json" <<JSON
 {

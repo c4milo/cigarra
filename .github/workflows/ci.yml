@@ -1,5 +1,5 @@
 # The checks of each change: the format, the lint and every test. The tests are whole issuances against a
-# simulated authority, and against Pebble and step-ca on the runner itself. No job talks to Let's Encrypt.
+# simulated authority, and against Pebble, step-ca and MinIO on the runner itself. No job talks to Let's Encrypt.
 name: ci
 
 on:
@@ -34,5 +34,5 @@ jobs:
       - name: Check the commit messages
         if: github.event_name == 'pull_request'
         run: zig build lint-commits
-      - name: Test, and get certificates from Pebble and step-ca
-        run: zig build test pebble-check step-ca-check
+      - name: Test, get certificates from Pebble and step-ca, and keep them in MinIO
+        run: zig build test pebble-check step-ca-check minio-check

@@ -42,3 +42,42 @@ wait_for_ports() {
     return 1
   done
 }
+
+# make_certificate <name> <subject> <issuer> [<option of openssl req>...]: a certificate and its P-256 key, as
+# $work/<name>.pem and $work/<name>.key. With an empty issuer it signs itself.
+make_certificate() {
+  local name=$1 subject=$2 issuer=()
+  [[ -z $3 ]] || issuer=(-CA "$work/$3.pem" -CAkey "$work/$3.key")
+  shift 3
+  # An older bash takes an empty array for one that is not set.
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 2 -subj "/CN=$subject" \
+    ${issuer[@]+"${issuer[@]}"} "$@" -keyout "$work/$name.key" -out "$work/$name.pem" 2>>"$work/openssl.log"
+}
+
+# make_authority <name> <subject> [<issuer>]: a certificate authority.
+make_authority() {
+  make_certificate "$1" "$2" "${3:-}" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
+}
+
+# Builds Pebble. $pebble_folder is then its source.
+install_pebble() {
+  go_install "$pebble_module/cmd/pebble@$pebble_version" "$pebble_module/cmd/pebble-challtestsrv@$pebble_version"
+  pebble_folder="$(go env GOMODCACHE)/$pebble_module@$pebble_version"
+}
+
+# Starts Pebble on port 14000. It refuses 5% of the nonces, so the program sends some requests again. More would
+# refuse one request four times, and then it gives up.
+start_pebble() {
+  cat >"$work/config.json" <<JSON
+{"pebble": {
+  "listenAddress": "127.0.0.1:14000", "managementListenAddress": "127.0.0.1:15000",
+  "certificate": "$pebble_folder/test/certs/localhost/cert.pem", "privateKey": "$pebble_folder/test/certs/localhost/key.pem",
+  "httpPort": 5002, "tlsPort": 5001, "ocspResponderURL": "", "externalAccountBindingRequired": false,
+  "retryAfter": {"authz": 1, "order": 1}, "keyAlgorithm": "ecdsa",
+  "profiles": {"default": {"description": "90 days", "validityPeriod": 7776000}}
+}}
+JSON
+  PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=5 "$work/bin/pebble" -config "$work/config.json" -dnsserver 127.0.0.1:8053 \
+    >"$work/pebble.log" 2>&1 &
+  servers+=($!)
+}

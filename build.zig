@@ -3,6 +3,7 @@
 //! - `zig build test` runs the tests, the lint and the format check.
 //! - `zig build pebble-check` gets certificates from Pebble, Let's Encrypt's test server. It needs Go.
 //! - `zig build step-ca-check` gets certificates from step-ca, a private certificate authority. It needs Go too.
+//! - `zig build minio-check` keeps the certificates of Pebble in MinIO, a server with Amazon S3's API. It needs Go too.
 //! - `zig build boulder-check` gets certificates from Boulder, Let's Encrypt's own server, which must run already.
 //! - `zig build lint` scores cognitive complexity and runs the rules of tools/lint.zig.
 //! - `zig build lint-commits` checks the commit messages that this branch adds.
@@ -65,6 +66,7 @@ fn add_server_checks(b: *std.Build, cigarra: *std.Build.Module, rotor: *std.Buil
     for ([_][3][]const u8{
         .{ "pebble", "pebble-check", "Get certificates from Pebble, Let's Encrypt's test server" },
         .{ "step_ca", "step-ca-check", "Get certificates from step-ca, a private certificate authority" },
+        .{ "minio", "minio-check", "Keep the certificates of Pebble in MinIO, a server with Amazon S3's API" },
         .{ "boulder", "boulder-check", "Get certificates from a Boulder that runs, Let's Encrypt's own server" },
     }) |check| {
         const name, const step, const description = check;

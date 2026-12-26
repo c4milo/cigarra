@@ -5,7 +5,7 @@ const std = @import("std");
 const colibri = @import("colibri");
 const rotor = @import("rotor");
 
-/// The type of both clients of the check.
+/// The type of each client of a check.
 const Client = @import("cigarra").authority.Client.HttpClient;
 const Kind = std.meta.Tag(colibri.Operation.Kind);
 
@@ -21,7 +21,9 @@ pub const Tag = packed struct(u32) {
 };
 
 pub const Loop = struct {
-    const operations_max = 2 * (Client.operations_max + Client.sockets_max);
+    /// The authority, the server of the proofs, and the bucket.
+    const clients_max = 3;
+    const operations_max = clients_max * (Client.operations_max + Client.sockets_max);
     const options: rotor.Loop.Options = .{ .operations = operations_max };
 
     memory: [rotor.Loop.memory_bytes(&options)]u8 align(rotor.memory_alignment),

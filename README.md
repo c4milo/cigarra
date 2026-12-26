@@ -57,7 +57,8 @@ authorities speak it too.
 | --- | --- |
 | Get and renew a certificate, and stay under the limits | Works with Pebble, step-ca and Boulder |
 | HTTPS requests to Let's Encrypt | Works with Pebble, step-ca and Boulder |
-| Read and write Amazon S3 and other storages with its API | Next. Until then, your program does it |
+| Read and write Amazon S3 and other storages with its API | Works with MinIO. Not tried yet with Amazon S3 |
+| Load the newest certificate on each server | Works with MinIO |
 | Publish the proof in Cloudflare's DNS | Planned. Until then, your program does it |
 | Serve the proof from a web server | Planned. Until then, your program does it |
 | Certificates from Let's Encrypt itself | Not tried yet |
@@ -169,33 +170,82 @@ if (client.take_answer(now_ns)) |answer| switch (answer) {
 };
 ```
 
-The client takes about 400 KiB, so give it a place of its own and not one on the stack. One client can serve many
+### Read and write the storage
+
+`cigarra.storage.Client` does the `read` and `write` steps, in a bucket of any storage that speaks Amazon S3's API. It
+works like the client above:
+
+```zig
+// Once.
+try bucket.init(&.{
+    .crypto = crypto,
+    .bucket_url = "https://my-certificates.s3.us-east-1.amazonaws.com", // The bucket is the start of the host.
+    .region = "us-east-1", // Cloudflare R2's is `auto`.
+    .access_key_id = access_key_id,
+    .secret_access_key = secret_access_key,
+    .addresses = &bucket_addresses,
+    .trusted = trusted,
+    .unix_seconds = unix_seconds,
+    .now_ns = now_ns,
+});
+
+// For each `read` and each `write`.
+bucket.read(path, now, now_ns);
+bucket.write(&write, now, now_ns);
+
+// After each turn of the loop, and at `bucket.wake_time()`.
+if (bucket.take_answer(now_ns)) |answer| switch (answer) {
+    .found => |found| renewer.found(found.body, found.version, now),
+    .absent => renewer.absent(now),
+    .unread => renewer.unread(now), // It holds the status and the name of the error, for your log.
+    .written => |version| renewer.written(version, now),
+    .refused => renewer.refused(now),
+    .unwritten => renewer.unwritten(now),
+};
+```
+
+The access key of a renewer must allow `s3:GetObject`, `s3:PutObject` and `s3:ListBucket`. Without the last one, S3
+answers "forbidden" for an object that is not there, and Cigarra cannot tell that from a wrong key. The storage must
+take conditions on writes, which keep two renewers apart. Amazon S3, Cloudflare R2 and MinIO do, but only MinIO is
+tested. A key that needs a session token, such as one of a role in AWS, does not work yet.
+
+Each client takes about 400 KiB, so give it a place of its own and not one on the stack. One client can serve many
 renewers that take turns. [`test/server/client_host.zig`](test/server/client_host.zig) shows
 how to run it on [rotor](https://github.com/c4milo/rotor), an event loop.
 
 ## Use the certificate on a server
 
-A server reads two objects. The first one, `current`, holds the number of the newest certificate, and the second one is
-that certificate:
+A `Reader` gives a server the newest certificate. It looks in the storage every 5 minutes, and works like a `Renewer`:
 
 ```zig
-const stored = cigarra.stored_certificate;
-const number = try stored.read_number(current_body, crypto.features);
-
-var opened: stored.Opened = .{};
-try opened.open(&.{
+var reader: cigarra.Reader = undefined;
+try reader.init(&.{
     .crypto = &crypto,
-    .storage_key = &storage_key,
-    .directory_url = cigarra.authority.staging_url,
+    .directory_url = cigarra.authority.staging_url, // The same as the renewer's, and so is the name.
     .name = "*.example.com",
-    .number = number,
-}, certificate_body, now);
-defer opened.wipe();
-// `opened.chain` is the certificate in PEM, and `opened.key` its private key.
+    .storage_key = &storage_key,
+});
+defer reader.deinit();
+
+switch (reader.next(now)) {
+    .read => |path| bucket.read(path, now, now_ns), // Then call `found`, `absent` or `unread`.
+    .use => |use| {
+        // `use.certificate.chain` is the certificate in PEM, and `use.certificate.key` its private key.
+        // Use them for each new connection, and save `use.copy` in a file.
+    },
+    .rest => |rest| {}, // Call `next` again at `rest.until`.
+}
 ```
 
-`open` checks that the private key fits the certificate, that the name is yours and that the dates are right. If it
-fails, go on with the certificate that you have. `cigarra.storage.path_of` gives the path of each object.
+The access key of a server needs no `s3:PutObject`.
+
+**When the storage is down, a server still starts.** Save `use.copy` in a file, and give it to `reader.start_from`
+before the first `next`. The private key in it is encrypted, as in the storage.
+
+**A wrong certificate is never used.** The reader checks that the private key fits the certificate, that the name is
+yours, that the dates are right, and that the certificate is no older than the one in use. If one of these fails, the
+server keeps the certificate that it has, and `rest.trouble` says why. `reader.report(now)` says when a person must
+look, as the renewer's does.
 
 The storage never sees the private key in clear. A person who can write to the storage, but has no storage key, cannot
 make your servers use a certificate of their own.
@@ -206,7 +256,8 @@ Most failures end by themselves: Cigarra tries again later. Call `renewer.report
 `needs_person` is true. That happens in these cases:
 
 - Less than 4/15 of the certificate's lifetime is left, which is 12 days of 45.
-- The first certificate did not come after 3 attempts.
+- The first certificate did not come after 3 attempts, or the storage or Let's Encrypt failed 3 times in a row before the
+  renewer knew of a certificate.
 - One of these troubles is there:
 
 | Trouble | What to do |
@@ -249,6 +300,8 @@ says what to do. After a crash, give the saved account, order and key to `init`,
   certificate authority that works differently: its certificates last a day, and it does not say when to renew.
 - `zig build boulder-check` does the same with [Boulder](https://github.com/letsencrypt/boulder), the software that
   Let's Encrypt runs. You start Boulder first.
+- `zig build minio-check` keeps the certificates of Pebble in [MinIO](https://github.com/minio/minio), a storage with
+  Amazon S3's API, and reads them as a server does.
 - [docs/conformance.md](docs/conformance.md) lists the rules of the ACME standards that Cigarra follows, and what checks each one.
 
 No test asks Let's Encrypt for anything.
