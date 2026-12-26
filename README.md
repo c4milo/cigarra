@@ -32,14 +32,19 @@ Many clients learn about a limit when Let's Encrypt refuses them. Cigarra counts
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-dark.png">
-  <img alt="Your program asks Let's Encrypt for a certificate and publishes a proof in your DNS or on your web server. Let's Encrypt looks the proof up and sends the certificate. Your program encrypts the private key and stores the certificate in an object storage, and each web server reads it from there." src="docs/images/how-it-works-light.png">
+  <img width="720" alt="Your program asks Let's Encrypt for a certificate and publishes a proof in the DNS or on the web server of your domain. Let's Encrypt checks the proof and sends the certificate. Your program stores the certificate and its encrypted key in an object storage, and each web server loads it from there." src="docs/images/how-it-works-light.png">
 </picture>
 
-1. **Ask.** Your program asks Let's Encrypt for a certificate for a name, such as `example.com`.
-2. **Prove.** Let's Encrypt answers with a random value. Your program publishes it in the DNS of that name, or at a
-   fixed address on its web server. That proves that you control the name.
-3. **Store.** Cigarra encrypts the private key and puts it in the object storage with the certificate.
-4. **Renew.** Let's Encrypt says when to renew each certificate, and Cigarra does so at that time.
+1. **Ask.** Your program asks Let's Encrypt for a certificate for a name, such as `example.com`. Let's Encrypt answers
+   with a random value.
+2. **Prove.** Your program publishes that value in the DNS of the name, or at a fixed address on its web server. Only
+   somebody who controls the name can do that.
+3. **Check.** Let's Encrypt looks the value up.
+4. **Receive.** Let's Encrypt signs the certificate and sends it.
+5. **Store.** Cigarra encrypts the private key and puts it in the object storage with the certificate.
+6. **Load.** Each web server reads the newest certificate from the storage.
+
+Let's Encrypt says when to renew each certificate, and Cigarra then repeats the steps.
 
 You can run several copies of the program, so that one can stop without harm. The copies share a small file in the
 storage, the *ledger*, which holds what was asked for and when. It gives you these guarantees:
