@@ -86,6 +86,8 @@ pub const object_path_bytes_max = 600;
 pub const object_version_bytes_max = 128;
 /// The longest name of the service that owns a certificate.
 pub const owner_bytes_max = 64;
+/// The longest name of an error of the storage, in bytes.
+pub const storage_error_bytes_max = 64;
 /// How often a read or a write of the storage is tried before the library rests.
 pub const storage_tries_max = 3;
 
@@ -120,3 +122,9 @@ pub const alarm_lifetime_numerator = 4;
 pub const alarm_lifetime_divisor = 15;
 /// With no certificate yet, the alarm comes after this many failures in a row.
 pub const alarm_failures = 3;
+
+/// The time between two looks of a program for a newer certificate. It starts to use one this long after the
+/// renewer stored it, at most.
+pub const reader_check_ms = 5 * time.minute_ms;
+/// The copy that a program keeps on its own disk: the number of the certificate in a line, and its object.
+pub const reader_copy_bytes_max = object_bytes_max + 128;

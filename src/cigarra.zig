@@ -19,6 +19,9 @@ pub const StorageKey = @import("storage/sealed_key.zig").StorageKey;
 pub const renewer = @import("renewer/renewer.zig");
 pub const Renewer = renewer.Renewer;
 
+pub const reader = @import("reader/reader.zig");
+pub const Reader = reader.Reader;
+
 pub const issuance = @import("issuance/issuance.zig");
 pub const Issuance = issuance.Issuance;
 

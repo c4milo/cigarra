@@ -16,6 +16,7 @@ const day = cigarra.time.day_ms;
 test {
     _ = storage_module;
     _ = @import("renewal_conformance_test.zig");
+    _ = @import("reader_test.zig");
 }
 
 test "a certificate is renewed for a year with nobody's help" {
