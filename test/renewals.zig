@@ -15,6 +15,7 @@ const day = cigarra.time.day_ms;
 
 test {
     _ = storage_module;
+    _ = @import("renewal_conformance_test.zig");
 }
 
 test "a certificate is renewed for a year with nobody's help" {
@@ -61,7 +62,7 @@ fn expect_two_certificates(world: *World) !void {
     try testing.expectEqual(1, world.authority.accounts.items.len);
 }
 
-const places_max = 400;
+const places_max = 600;
 
 test "one fault of the authority at any request ends in the same certificates" {
     for (std.enums.values(authority_module.Fault)) |kind| {
@@ -69,7 +70,7 @@ test "one fault of the authority at any request ends in the same certificates" {
         var at: usize = 0;
         while (was_reached and at < places_max) : (at += 1) {
             // The questions between two renewals are all alike.
-            if (at > 20 and at < 60) continue;
+            if (at > 20 and at < 150) continue;
             var world: World = undefined;
             try world.init(at);
             defer world.deinit();
@@ -79,7 +80,7 @@ test "one fault of the authority at any request ends in the same certificates" {
             try expect_two_certificates(&world);
             was_reached = world.authority.handled > at;
         }
-        try testing.expect(at > 60 and at < places_max);
+        try testing.expect(at > 150 and at < places_max);
     }
 }
 
@@ -88,7 +89,7 @@ test "one fault of the storage at any request ends in the same certificates" {
         var was_reached = true;
         var at: usize = 0;
         while (was_reached and at < places_max) : (at += 1) {
-            if (at > 30 and at < 120) continue;
+            if (at > 30 and at < 360) continue;
             var world: World = undefined;
             try world.init(at);
             defer world.deinit();
@@ -100,7 +101,7 @@ test "one fault of the storage at any request ends in the same certificates" {
             try testing.expectEqual(2, copy.renewer.ledger.number);
             was_reached = world.storage.handled > at;
         }
-        try testing.expect(at > 120 and at < places_max);
+        try testing.expect(at > 360 and at < places_max);
     }
 }
 

@@ -13,7 +13,7 @@ const ecdsa_with_sha256 = [_]u8{ 0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce,
 
 pub const key_identifier = [_]u8{ 0x69, 0x88, 0x5b, 0x6b, 0x87, 0x46, 0x40, 0x41, 0xe1, 0xb3, 0x7b, 0x84, 0x7b, 0xa0, 0xae, 0x2c, 0xde, 0x01, 0xc8, 0xd4 };
 
-/// Checks the signature of the request and that it asks for `name`, and gives its public key.
+/// Checks the signature of the request and that it asks for `name` alone, and gives its public key.
 pub fn read_request(request: []const u8, name: []const u8) !*const [64]u8 {
     const outer = try der.Element.parse(request, 0);
     const info = try der.Element.parse(request, outer.slice.start);
@@ -27,8 +27,10 @@ pub fn read_request(request: []const u8, name: []const u8) !*const [64]u8 {
     try parsed.verify(request[outer.slice.start..info.slice.end], public_key);
 
     var wanted: [256]u8 = undefined;
-    const dns_name = try std.fmt.bufPrint(&wanted, "\x82{c}{s}", .{ @as(u8, @intCast(name.len)), name });
-    if (std.mem.indexOf(u8, request, dns_name) == null) return error.NameNotInRequest;
+    // The whole value of subjectAltName (RFC 5280 §4.2.1.6), so another name beside it is found too.
+    const len: u8 = @intCast(name.len);
+    const names = try std.fmt.bufPrint(&wanted, "\x06\x03\x55\x1d\x11\x04{c}\x30{c}\x82{c}{s}", .{ len + 4, len + 2, len, name });
+    if (std.mem.indexOf(u8, request, names) == null) return error.NameNotAloneInRequest;
     return point;
 }
 

@@ -99,9 +99,10 @@ pub const Reason = enum {
     /// The authority does not take the certificate of `replaces`: another one replaced it already, or it is of
     /// another account. The next order must name none.
     replaces_refused,
-    /// The authority does not take the account. A person must look.
+    /// The authority does not take the account, or wants one that the person made with it before. A person must
+    /// look.
     account_refused,
-    /// The authority does not take the name, the profile or the request. A person must look.
+    /// The authority does not take the name or the request, or does not list the profile. A person must look.
     request_refused,
     /// The authority offers no challenge of the kind that the program asked for.
     challenge_not_offered,
@@ -173,6 +174,17 @@ pub const Issuance = struct {
             issuance.has_key = true;
         }
         if (options.account_url != null) issuance.state = issuance.after_account();
+        if (issuance.early_refusal()) |reason| issuance_answer.stop(issuance, .{ .reason = reason });
+    }
+
+    /// Why the authority would refuse the first request, when its directory says so already.
+    fn early_refusal(issuance: *const Issuance) ?Reason {
+        const options = &issuance.options;
+        if (issuance.state == .account and options.directory.needs_external_account) return .account_refused;
+        const profile = options.profile orelse return null;
+        // An order that is open has its profile.
+        const is_refused = issuance.order_url.is_empty() and !options.directory.offers_profile(profile);
+        return if (is_refused) .request_refused else null;
     }
 
     fn read_saved_url(directory: *const Directory, url: []const u8) error{UrlInvalid}!message.Url {
@@ -277,7 +289,8 @@ pub const Issuance = struct {
         return .{ .method = .POST, .url = url, .body = body };
     }
 
-    fn request_url(issuance: *const Issuance) []const u8 {
+    /// Where the request of this state goes.
+    pub fn request_url(issuance: *const Issuance) []const u8 {
         return switch (issuance.state) {
             .account => issuance.options.directory.new_account.slice(),
             .order => issuance.options.directory.new_order.slice(),
@@ -294,7 +307,12 @@ pub const Issuance = struct {
         const options = &issuance.options;
         return switch (issuance.state) {
             .account => account_requests.write_new(out, options.crypto.features),
-            .order => order_requests.write_new(out, &.{ .name = options.name, .profile = options.profile, .replaces = options.replaces }, options.crypto.features),
+            .order => order_requests.write_new(out, &.{
+                .name = options.name,
+                .profile = options.profile,
+                // An authority that gives no window need not know the member (RFC 9773 §5).
+                .replaces = if (options.directory.renewal_info.is_empty()) null else options.replaces,
+            }, options.crypto.features),
             .finalize => order_requests.write_finalize(out, options.crypto, &issuance.key, options.name),
             .challenge_answer => "{}",
             else => "",

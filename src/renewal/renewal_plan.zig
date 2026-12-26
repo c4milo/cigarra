@@ -52,6 +52,15 @@ fn pick(window: Window, last: ?Plan, random: u64) Time {
     return window.start + @as(Time, @intCast((@as(u128, random) * length) >> 64));
 }
 
+/// The page where the authority explains its window, for a person (RFC 9773 §4.2). Empty when it names none.
+pub fn read_explanation(response: *const message.Response, features: stdx.platform.CpuFeatures) message.Url {
+    std.debug.assert(response.is_success());
+    var strings: [limits.response_bytes_max]u8 = undefined;
+    const member = stdx.encoding.json.find_member(response.body, "explanationURL", &strings, features) catch return .{};
+    const page = member orelse return .{};
+    return if (page == .string) message.read_url(page.string) catch .{} else .{};
+}
+
 /// When too little of the lifetime is left, so that a person must look.
 pub fn alarm_time(certificate: *const Certificate) Time {
     const lifetime = certificate.not_after - certificate.not_before;
@@ -70,8 +79,8 @@ fn fallback(certificate: *const Certificate) Time {
 }
 
 fn wait_before_next(answer: ?*const message.Response, now: Time) Time {
-    const text = (answer orelse return limits.renewal_check_ms_min).retry_after orelse return limits.renewal_check_ms_min;
-    const at = time_module.from_retry_after(text, now) orelse return limits.renewal_check_ms_min;
+    const text = (answer orelse return limits.renewal_check_ms_default).retry_after orelse return limits.renewal_check_ms_default;
+    const at = time_module.from_retry_after(text, now) orelse return limits.renewal_check_ms_default;
     return std.math.clamp(at - now, limits.renewal_check_ms_min, limits.renewal_check_ms_max);
 }
 
@@ -139,13 +148,34 @@ test "with no window, a third of the lifetime is left" {
     try testing.expectEqual(30 * day, make(&certificate_45, null, .{ .renew_at = 44 * day, .ask_at = 0 }, 7, 0, .target()).renew_at);
 }
 
-test "the program asks twice a day at most, and once a day at least" {
+test "the authority says when to ask again, from a minute to a day" {
     var answer = answer_with("1970-01-30T00:00:00Z", "1970-02-01T00:00:00Z");
-    try testing.expectEqual(12 * time_module.hour_ms, make(&certificate_45, &answer, null, 0, 0, .target()).ask_at);
-    answer.retry_after = "9999999";
-    try testing.expectEqual(day, make(&certificate_45, &answer, null, 0, 0, .target()).ask_at);
-    answer.retry_after = "0";
-    try testing.expectEqual(12 * time_module.hour_ms, make(&certificate_45, &answer, null, 0, 0, .target()).ask_at);
+    for ([_]struct { retry_after: ?[]const u8, wait: Time }{
+        .{ .retry_after = "21600", .wait = 6 * time_module.hour_ms },
+        .{ .retry_after = "3600", .wait = time_module.hour_ms },
+        .{ .retry_after = "Thu, 01 Jan 1970 02:00:00 GMT", .wait = 2 * time_module.hour_ms },
+        .{ .retry_after = "0", .wait = time_module.minute_ms },
+        .{ .retry_after = "9999999", .wait = day },
+        .{ .retry_after = "soon", .wait = 6 * time_module.hour_ms },
+        .{ .retry_after = null, .wait = 6 * time_module.hour_ms },
+    }) |case| {
+        answer.retry_after = case.retry_after;
+        try testing.expectEqual(case.wait, make(&certificate_45, &answer, null, 0, 0, .target()).ask_at);
+    }
+    try testing.expectEqual(6 * time_module.hour_ms, make(&certificate_45, null, null, 0, 0, .target()).ask_at);
+}
+
+test "the page that explains a window is a URL, or there is none" {
+    for ([_]struct { body: []const u8, page: []const u8 = "" }{
+        .{ .body = "{\"explanationURL\":\"https://a.test/why\"}", .page = "https://a.test/why" },
+        .{ .body = "{\"explanationURL\":\"javascript:alert(1)\"}" },
+        .{ .body = "{\"explanationURL\":1}" },
+        .{ .body = "{}" },
+        .{ .body = "<html>" },
+    }) |case| {
+        const page = read_explanation(&.{ .status = 200, .body = case.body }, .target());
+        try testing.expectEqualStrings(case.page, page.slice());
+    }
 }
 
 test "the URL of a question needs a service and an identifier" {

@@ -6,8 +6,8 @@ const Ecdsa = std.crypto.sign.ecdsa.EcdsaP256Sha256;
 const decoder = std.base64.url_safe_no_pad.Decoder;
 const encoder = std.base64.url_safe_no_pad.Encoder;
 
-const PublicKey = struct { crv: []const u8, kty: []const u8, x: []const u8, y: []const u8 };
-const Header = struct { alg: []const u8, kid: ?[]const u8 = null, jwk: ?PublicKey = null, nonce: []const u8, url: []const u8 };
+pub const PublicKey = struct { crv: []const u8, kty: []const u8, x: []const u8, y: []const u8 };
+pub const Header = struct { alg: []const u8, kid: ?[]const u8 = null, jwk: ?PublicKey = null, nonce: []const u8, url: []const u8 };
 const Envelope = struct { protected: []const u8, payload: []const u8, signature: []const u8 };
 
 pub const Signed = struct {
@@ -19,6 +19,12 @@ pub const Signed = struct {
 };
 
 pub const Account = struct { url: []const u8, thumbprint: []const u8, point: [65]u8 };
+
+/// The protected header of a request, unchecked.
+pub fn read_header(arena: std.mem.Allocator, request: *const cigarra.message.Request) !Header {
+    const envelope = try std.json.parseFromSliceLeaky(Envelope, arena, request.body, .{});
+    return std.json.parseFromSliceLeaky(Header, arena, try decode(arena, envelope.protected), .{});
+}
 
 /// Checks the signature and the URL. `accounts` are those that the authority knows.
 pub fn open(arena: std.mem.Allocator, request: *const cigarra.message.Request, accounts: []const Account) !Signed {
@@ -37,8 +43,7 @@ pub fn open(arena: std.mem.Allocator, request: *const cigarra.message.Request, a
 }
 
 pub fn read_account(arena: std.mem.Allocator, request: *const cigarra.message.Request, url: []const u8) !Account {
-    const envelope = try std.json.parseFromSliceLeaky(Envelope, arena, request.body, .{});
-    const header = try std.json.parseFromSliceLeaky(Header, arena, try decode(arena, envelope.protected), .{});
+    const header = try read_header(arena, request);
     var account = try read_key(arena, &(header.jwk orelse return error.NoKey));
     account.url = url;
     return account;
