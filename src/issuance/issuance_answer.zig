@@ -39,6 +39,7 @@ fn retry_time(response: *const message.Response, now: Time) ?Time {
 }
 
 fn take_answer(issuance: *Issuance, response: *const message.Response, now: Time) void {
+    issuance.nonce_tries = 0;
     const result = switch (issuance.state) {
         .account => take_account(issuance, response),
         .order => take_new_order(issuance, response),
@@ -179,6 +180,7 @@ fn take_problem(issuance: *Issuance, response: *const message.Response, now: Tim
         issuance.nonce_tries += 1;
         return;
     }
+    issuance.nonce_tries = 0;
     // The order may have moved on since the program last saw it, so look before giving up.
     if (issuance.state == .finalize and problem.kind == .order_not_ready) return poll(issuance, .order_read, response, now);
     const is_refused_challenge = issuance.state == .challenge_answer and response.status < 500 and problem.kind == .other;
@@ -221,6 +223,7 @@ pub fn lose(issuance: *Issuance, now: Time) void {
     std.debug.assert(issuance.awaited != .nothing);
     const awaited = issuance.awaited;
     issuance.awaited = .nothing;
+    issuance.nonce_tries = 0;
     // A second order could count twice against a limit, so the program's own count decides about it.
     const may_have_ordered = awaited == .answer and issuance.state == .order;
     if (may_have_ordered or issuance.lost_answers == limits.lost_answers_max) return stop(issuance, .{ .reason = .authority_unwell });

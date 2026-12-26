@@ -56,6 +56,11 @@ const Desk = struct {
         try testing.expectEqualStrings(url, step.send.url);
     }
 
+    /// Refuses as many nonces of one request as an authority may.
+    fn refuse_nonces(desk: *Desk, url: []const u8) !void {
+        for (0..cigarra.limits.nonce_tries_max) |_| try desk.answer(url, problem_with(400, "badNonce"));
+    }
+
     fn expect_stop(desk: *Desk, reason: cigarra.issuance.Reason, until: ?cigarra.time.Time) !void {
         const refusal = desk.issuance.next(desk.now).stopped;
         try testing.expectEqual(reason, refusal.reason);
@@ -261,9 +266,27 @@ test "a wait that is too long stops the issuance, with its time" {
 test "a nonce is sent once, and the authority may refuse three" {
     var desk: Desk = undefined;
     try desk.init(order_url);
-    for (0..cigarra.limits.nonce_tries_max) |_| try desk.answer(order_url, problem_with(400, "badNonce"));
+    try desk.refuse_nonces(order_url);
     try desk.answer(order_url, problem_with(400, "badNonce"));
     try desk.expect_stop(.authority_unwell, desk.now + 10 * minute);
+}
+
+test "the refused nonces of one request do not count for the next one" {
+    var desk: Desk = undefined;
+    try desk.init(order_url);
+    try desk.refuse_nonces(order_url);
+    try desk.answer(order_url, order_with("ready"));
+    // The order has moved on, so the issuance reads it again.
+    try desk.refuse_nonces("https://ca.test/f");
+    var not_ready = problem_with(403, "orderNotReady");
+    not_ready.retry_after = null;
+    try desk.answer("https://ca.test/f", not_ready);
+    try desk.refuse_nonces(order_url);
+    try desk.expect_request(order_url);
+    desk.issuance.lost(desk.now);
+    try desk.answer("https://ca.test/nonce", .{ .status = 200, .nonce = "n2" });
+    try desk.refuse_nonces(order_url);
+    try desk.expect_request(order_url);
 }
 
 test "requests keep their distance" {
