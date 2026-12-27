@@ -6,13 +6,13 @@
     .dependencies = .{
         // Cryptography, X.509, JSON and base64url.
         .stdx = .{
-            .url = "git+https://github.com/c4milo/stdx#6548333953d50f5d0b598998b6e141eba637ccc0",
-            .hash = "stdx-0.14.0-BD60ts9GcwDSpEgnyztzK0XPmAYFMt3ueYLl0vPpL1ab",
+            .url = "git+https://github.com/c4milo/stdx#8d604ac8a51e812fa8f936f6cbd8a65536e23035",
+            .hash = "stdx-0.14.0-BD60tqz6cwAFxfG0CnI6wGkkQ1kBL2SQWRbaxphpIoLj",
         },
         // HTTPS to the authority.
         .colibri = .{
-            .url = "git+https://github.com/c4milo/colibri#ceb00d92a96ebd82db7ae67bc2edfecd5dfdd377",
-            .hash = "colibri-0.30.0-Wo-AvkLm4ARKJVnpS7aBjPDeXF-6sHofXlDHNya_eA-p",
+            .url = "git+https://github.com/c4milo/colibri#d3235dcecc3cb3d47b56ee30943bf77a6f8e3d97",
+            .hash = "colibri-0.30.0-Wo-AvvMA4QSW78MGPYz1kBNcgsqcCyzVWHe8k1bCxgf0",
         },
         // The questions to the DNS about a proof. Its `src/` needs no other package.
         .cocuyo = .{
