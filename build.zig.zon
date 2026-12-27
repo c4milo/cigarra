@@ -11,8 +11,8 @@
         },
         // HTTPS to the authority.
         .colibri = .{
-            .url = "git+https://github.com/c4milo/colibri#d3235dcecc3cb3d47b56ee30943bf77a6f8e3d97",
-            .hash = "colibri-0.30.0-Wo-AvvMA4QSW78MGPYz1kBNcgsqcCyzVWHe8k1bCxgf0",
+            .url = "git+https://github.com/c4milo/colibri#8d46e3754c5dc76b480140cddbdd9f95b07d8fdb",
+            .hash = "colibri-0.30.0-Wo-AvlG44QQWBc_CVT2C9qh1J6DrTDNujldVezDA-baY",
         },
         // The questions to the DNS about a proof. Its `src/` needs no other package.
         .cocuyo = .{
