@@ -4,6 +4,8 @@ cigarra is an ACME client library in Zig 0.16. It is a general product: it names
 
 ## Read before you change behaviour
 
+- `REVIEW.md`, before you review a pull request or ask for a review: who reviews what, and what stops
+  a merge.
 - `README.md`: what the library does, and what is not there yet.
 - `src/renewer/renewer.zig`: the steps of a renewer, and what a program owes for each. `src/ledger/ledger.zig` has its
   rules, and `src/issuance/issuance.zig` the steps of one certificate.
