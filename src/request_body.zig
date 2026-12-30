@@ -4,5 +4,5 @@ const stdx = @import("stdx");
 const json = stdx.encoding.json;
 
 pub fn write(out: []u8, body: anytype, features: stdx.platform.CpuFeatures) error{TooLong}![]const u8 {
-    return json.encode_value(@TypeOf(body), &body, out, .{ .framing = .text, .whitespace = .minified, .null_members = .omitted }, features) catch error.TooLong;
+    return json.encode_value(@TypeOf(body), &body, out, .{ .framing = .text, .whitespace = .minified, .null_members = .omitted, .escapes = .required }, features) catch error.TooLong;
 }
