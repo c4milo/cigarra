@@ -9,6 +9,9 @@ const World = server.World;
 
 const directory_url = "https://localhost:14000/dir";
 
+/// The end of a connection takes a few turns of the loop.
+const close_wait_ns_max = 5 * std.time.ns_per_s;
+
 /// Too large for a stack.
 var shared_world: World = undefined;
 
@@ -38,6 +41,17 @@ fn wrong_server(world: *World) !void {
     std.debug.print("pebble: a server with another name, and a closed port, give no answer\n", .{});
 }
 
+/// The client ends the connection by itself. How many turns of the loop that takes depends on the machine.
+fn wait_for_close(world: *World) !void {
+    const start_ns = world.reactor.now_ns();
+    for (0..World.passes_max) |_| {
+        if (try world.authority_port() == null) return;
+        if (world.reactor.now_ns() - start_ns >= close_wait_ns_max) break;
+        try world.pass();
+    }
+    return error.ConnectionStays;
+}
+
 /// A server that takes the request and gives no answer: the one of `pebble_check.sh`. The client gives up in time,
 /// and ends the connection.
 fn silent_server(world: *World) !void {
@@ -54,8 +68,7 @@ fn silent_server(world: *World) !void {
         // As if the whole time limit had passed.
         world.authority.exchange.deadline_ns = world.reactor.now_ns();
         if (try world.wait_for_answer() != .lost) return error.SilenceIsAnAnswer;
-        for (0..5) |_| try world.pass();
-        if (try world.authority_port() != null) return error.ConnectionStays;
+        try wait_for_close(world);
     }
     try world.disconnect();
     std.debug.print("pebble: a silent server is given up after {d} seconds\n", .{cigarra.limits.answer_wait_ns_max / std.time.ns_per_s});
@@ -73,8 +86,7 @@ fn silent_handshake(world: *World) !void {
     const start_ns = world.reactor.now_ns();
     if (try world.wait_for_answer() != .lost) return error.SilenceIsAnAnswer;
     if (world.reactor.now_ns() - start_ns >= cigarra.limits.answer_wait_ns_max) return error.HandshakeHasNoLimit;
-    for (0..5) |_| try world.pass();
-    if (try world.authority_port() != null) return error.ConnectionStays;
+    try wait_for_close(world);
     try world.disconnect();
     std.debug.print("pebble: a server that does not answer the TLS handshake is given up too\n", .{});
 }
