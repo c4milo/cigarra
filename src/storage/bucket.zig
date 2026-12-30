@@ -82,8 +82,7 @@ pub const Bucket = struct {
     exchange: https_exchange.Exchange,
     signed: s3.Request,
     /// The one that this client adds to those of the signature.
-    header: colibri.http.Field,
-    headers: [1 + s3.constants.limits.fields_max]colibri.http.Field,
+    headers: [1]colibri.http.Field,
 
     /// `http` stays in place as long as the bucket. Each request has `header`.
     pub fn init(bucket: *Bucket, http: *Http, options: *const Options, header: colibri.http.Field) InitError!void {
@@ -100,7 +99,7 @@ pub const Bucket = struct {
             error.InvalidHost => error.BucketUrlInvalid,
             else => error.AccessKeyInvalid,
         };
-        bucket.header = header;
+        bucket.headers = .{header};
         try bucket.exchange.init(http, &.{
             .crypto = options.crypto,
             .origin = origin,
@@ -117,7 +116,7 @@ pub const Bucket = struct {
 
     /// The body stays in place until `take` gives an answer.
     pub fn put(bucket: *Bucket, path: []const u8, body: []const u8, condition: s3.Condition, now: Time) void {
-        bucket.send(bucket.signed.put(&bucket.endpoint, seconds_of(now), path, body.len, condition), body);
+        bucket.send(bucket.signed.put(&bucket.endpoint, seconds_of(now), .{ .key = path, .content_len = body.len, .condition = condition }), body);
     }
 
     pub fn delete(bucket: *Bucket, path: []const u8, now: Time) void {
@@ -126,13 +125,11 @@ pub const Bucket = struct {
 
     fn send(bucket: *Bucket, signing: s3.Request.Error!void, body: []const u8) void {
         signing catch return bucket.exchange.send(null);
-        const signed = bucket.signed.client_headers();
-        bucket.headers[0] = bucket.header;
-        @memcpy(bucket.headers[1..][0..signed.len], signed);
         bucket.exchange.send(.{
             .method = bucket.signed.method,
             .path = bucket.signed.target(),
-            .headers = bucket.headers[0 .. 1 + signed.len],
+            .headers = &bucket.headers,
+            .never_indexed = bucket.signed.client_headers(),
             .body = body,
         });
     }
