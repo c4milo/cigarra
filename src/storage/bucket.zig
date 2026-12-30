@@ -81,7 +81,7 @@ pub const Bucket = struct {
     endpoint: s3.Endpoint,
     exchange: https_exchange.Exchange,
     signed: s3.Request,
-    /// The one that this client adds to those of the signature.
+    /// The header that this client adds to the signed ones. A request holds a slice of it.
     headers: [1]colibri.http.Field,
 
     /// `http` stays in place as long as the bucket. Each request has `header`.
